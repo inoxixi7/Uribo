@@ -274,9 +274,9 @@ class PhotoPanel(tk.Frame):
             bg = theme.SIDE if selected else theme.SURFACE
             border = theme.BLUE if selected else theme.LINE
             card = tk.Frame(self.grid_frame, bg=bg, padx=px(6), pady=px(6),
-                            highlightthickness=2, highlightbackground=border, cursor="hand2")
+                            highlightthickness=2, highlightbackground=border)
             cv = tk.Canvas(card, width=side, height=side, bg=theme.BAR, bd=0,
-                           highlightthickness=1, highlightbackground=theme.LINE, cursor="hand2")
+                           highlightthickness=1, highlightbackground=theme.LINE)
             cv.pack()
             cached = self.thumb_cache.get((root_key, pid))
             if cached is not None:
@@ -287,7 +287,7 @@ class PhotoPanel(tk.Frame):
             orig = next((r for r in photo.representations if r.kind is PhotoRepresentationKind.FULL_RESOLUTION), None)
             dim = f"{orig.width}×{orig.height}" if orig else f"#{pid}"
             date = _fmt_date(photo.taken_date or photo.original_date)
-            cap = tk.Label(card, text=date or dim, bg=bg, fg=theme.MUTED, font=(theme.FONT, 8), cursor="hand2")
+            cap = tk.Label(card, text=date or dim, bg=bg, fg=theme.MUTED, font=(theme.FONT, 8))
             cap.pack(pady=px(4, 0))
             for w in (card, cv, cap):
                 w.bind("<Button-1>", lambda e, p=pid: self._click_card(e, p))

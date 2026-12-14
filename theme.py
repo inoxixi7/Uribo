@@ -8,29 +8,34 @@ import ctypes
 import re
 import sys
 import tkinter as tk
+import tkinter.font as tkfont
 from tkinter import ttk
 
 from PIL import Image, ImageColor, ImageDraw, ImageTk
 
 FONT = "PingFang SC" if sys.platform == "darwin" else "Microsoft YaHei UI"
 THEMES = {"light": "浅色", "dark": "深色"}
+# Material 3 tonal palettes around a deep teal, after the Fushi app: a quiet blue-grey page, white rail,
+# tonal containers for what is chosen, and pill-shaped buttons.
 PALETTES = {
     "light": dict(
-        NAVY="#18283e", BLUE="#225eab", MUTED="#526378", LINE="#d6dfe9", SIDE="#edf2f7", SURFACE="#ffffff",
-        BAR="#f5f7fa", STRIPE="#f8fafc", HOVER="#e1ebf8", FIELD_LINE="#c3cedb", FAINT="#8b99ab", HOVER_LINE="#8fb0dc",
-        NAV_HOVER="#e1e8f1", SELECTED="#dbe9fb", SELECTED_TEXT="#122e53", PRESSED="#cfdcee", ACCENT_TEXT="#ffffff",
-        ACCENT_HOVER="#2f72c8", ACCENT_PRESSED="#184a88", OFF_FILL="#dfe6ef", OFF_TEXT="#576985", THUMB="#c9d2de",
-        THUMB_HOVER="#a3afc0", THUMB_PRESSED="#8696aa", OK_FILL="#e2f3e8", OK_TEXT="#1c6638", WARN_FILL="#fbefd3",
-        WARN_TEXT="#7d5200", FLOW="#f1f4f8", FLOW_TITLE="#18283e", FLOW_DETAIL="#526378", FLOW_MIRROR=0.42,
-        FLOW_SHADE=0.16, ALERT="#d92d3a"),
+        NAVY="#171d21", BLUE="#0f6681", MUTED="#56646c", LINE="#d9e2e8", SIDE="#ffffff", SURFACE="#f1f5f9",
+        BAR="#e8eef2", STRIPE="#eaf0f4", HOVER="#e0eaf0", FIELD_LINE="#bfc8ce", FAINT="#8a979e", HOVER_LINE="#7fb2c7",
+        NAV_HOVER="#edf3f7", SELECTED="#cfe6f2", SELECTED_TEXT="#0b4d63", PRESSED="#bcdbe9", ACCENT_TEXT="#ffffff",
+        ACCENT_HOVER="#1f7a98", ACCENT_PRESSED="#0a536a", OFF_FILL="#dfe5e9", OFF_TEXT="#8a979e", THUMB="#c3cdd3",
+        THUMB_HOVER="#a4b1b9", THUMB_PRESSED="#8796a0", OK_FILL="#d6efdf", OK_TEXT="#1c6638", WARN_FILL="#fbefd3",
+        WARN_TEXT="#7d5200", FLOW="#e6edf2", FLOW_TITLE="#171d21", FLOW_DETAIL="#56646c", FLOW_MIRROR=0.42,
+        FLOW_SHADE=0.16, ALERT="#ba1a1a", FIELD="#e1e7eb", CARD="#ffffff", TONAL="#dce7ed", TONAL_TEXT="#16323e",
+        OUTLINE="#c4ced4"),
     "dark": dict(
-        NAVY="#e4e9f0", BLUE="#3f86e6", MUTED="#9aa7b8", LINE="#2c3543", SIDE="#151a22", SURFACE="#1c222c",
-        BAR="#171c25", STRIPE="#202733", HOVER="#2a3445", FIELD_LINE="#3b4758", FAINT="#6c798b", HOVER_LINE="#5b7fb5",
-        NAV_HOVER="#1e2530", SELECTED="#2b4266", SELECTED_TEXT="#ffffff", PRESSED="#33415a", ACCENT_TEXT="#ffffff",
-        ACCENT_HOVER="#5797ee", ACCENT_PRESSED="#3572c8", OFF_FILL="#272e3a", OFF_TEXT="#75828f", THUMB="#3c4758",
-        THUMB_HOVER="#566479", THUMB_PRESSED="#6f7e96", OK_FILL="#1c3a29", OK_TEXT="#86d8a5", WARN_FILL="#3f3219",
-        WARN_TEXT="#e8c27c", FLOW="#0f131a", FLOW_TITLE="#ffffff", FLOW_DETAIL="#9aa7b8", FLOW_MIRROR=0.5,
-        FLOW_SHADE=0.22, ALERT="#ff6b6b"),
+        NAVY="#dee3e6", BLUE="#8ad0ee", MUTED="#a6b3ba", LINE="#283136", SIDE="#0d1214", SURFACE="#161b1e",
+        BAR="#11161a", STRIPE="#1b2226", HOVER="#222b30", FIELD_LINE="#3e494f", FAINT="#6f7c83", HOVER_LINE="#5e9db8",
+        NAV_HOVER="#182024", SELECTED="#354a53", SELECTED_TEXT="#d2ecf8", PRESSED="#40575f", ACCENT_TEXT="#003546",
+        ACCENT_HOVER="#a6def4", ACCENT_PRESSED="#6dbcdc", OFF_FILL="#232b30", OFF_TEXT="#6f7c83", THUMB="#3a454b",
+        THUMB_HOVER="#4f5c63", THUMB_PRESSED="#66747c", OK_FILL="#1c3a29", OK_TEXT="#86d8a5", WARN_FILL="#3f3219",
+        WARN_TEXT="#e8c27c", FLOW="#0d1214", FLOW_TITLE="#ffffff", FLOW_DETAIL="#a6b3ba", FLOW_MIRROR=0.5,
+        FLOW_SHADE=0.22, ALERT="#ffb4ab", FIELD="#232a2e", CARD="#1d2428", TONAL="#28343a", TONAL_TEXT="#d3e5ee",
+        OUTLINE="#3c474d"),
 }
 CURRENT = "light"
 ICON = None  # path of the .ico file, set by the application
@@ -39,7 +44,7 @@ ICON = None  # path of the .ico file, set by the application
 NAVY = BLUE = MUTED = LINE = SIDE = SURFACE = BAR = STRIPE = HOVER = FIELD_LINE = FAINT = HOVER_LINE = ""
 NAV_HOVER = SELECTED = SELECTED_TEXT = PRESSED = ACCENT_TEXT = ACCENT_HOVER = ACCENT_PRESSED = OFF_FILL = ""
 OFF_TEXT = THUMB = THUMB_HOVER = THUMB_PRESSED = OK_FILL = OK_TEXT = WARN_FILL = WARN_TEXT = ALERT = ""
-FLOW = FLOW_TITLE = FLOW_DETAIL = ""
+FLOW = FLOW_TITLE = FLOW_DETAIL = FIELD = CARD = TONAL = TONAL_TEXT = OUTLINE = ""
 FLOW_MIRROR = FLOW_SHADE = 0.0
 
 
@@ -48,9 +53,10 @@ def use(name):
     global CURRENT
     CURRENT = name if name in PALETTES else "light"
     globals().update(PALETTES[CURRENT])
+    # Rows answer the pointer with the same state layer as buttons (see HOVER_LAYER).
+    globals().update(HOVER=mix(SURFACE, NAVY, HOVER_LAYER), NAV_HOVER=mix(SIDE, NAVY, HOVER_LAYER),
+                     PRESSED=mix(SELECTED, SELECTED_TEXT, PRESS_LAYER))
 
-
-use(CURRENT)
 
 PLAYERS = {  # body top, body bottom, edge, screen, wheel, wheel edge, centre button
     "Silver": ("#f3f5f7", "#c6ccd4", "#a3acb7", "#1d2733", "#fbfcfd", "#c3cad3", "#d5dae1"),
@@ -289,17 +295,149 @@ def title_bar(window):
         pass
 
 
-def flat_button(style, name, *, padding, fill, edge, hover, text=None, off_fill=None, off_text=None, **extra):
-    off_fill = fill if off_fill is None else off_fill
-    off_edge = off_fill if edge in (fill, BLUE) else LINE
-    pressed = ACCENT_PRESSED if fill == BLUE else PRESSED
-    style.configure(name, padding=padding, width=0, background=fill, bordercolor=edge, lightcolor=fill,
-                    darkcolor=fill, foreground=text or NAVY, focuscolor=fill, **extra)
-    fills = [("disabled", off_fill), ("pressed", pressed), ("active", hover)]
-    style.map(name, background=fills, lightcolor=fills, darkcolor=fills, focuscolor=fills,
-              bordercolor=[("disabled", off_edge), ("focus", BLUE), ("pressed", pressed if edge == fill else BLUE),
-                           ("active", hover if edge == fill else HOVER_LINE if edge != BLUE else hover)],
-              foreground=[("disabled", off_text or FAINT)])
+# How controls answer the pointer, one rule for all of them (Material 3, as in Fushi):
+# - The pointer stays an arrow. A control shows it can be used by how it looks, not by a hand cursor.
+# - Hovering lays the control's own label colour over its fill at 8 %, pressing at 12 %. Outlines and
+#   text never change colour on hover, and nothing grows a ring.
+# - Disabled controls fade: the label to 38 % and a filled control's container to 12 % of the text colour.
+# - Four kinds of button, by weight: Filled (Accent) for the one main action of a view, Tonal (the default
+#   TButton) for everything else, Text (Tool) for quiet actions in a row, and Chips for picking a view.
+HOVER_LAYER, PRESS_LAYER = 0.08, 0.12
+
+
+def mix(base, top, amount):
+    """base with top laid over it at amount (0-1), as #rrggbb."""
+    a, b = (tuple(int(c[i:i + 2], 16) for i in (1, 3, 5)) for c in (base, top))
+    return "#" + "".join(f"{round(x + (y - x) * amount):02x}" for x, y in zip(a, b))
+
+
+def state_layers(fill, label):
+    """{"": fill, "active": hover fill, "pressed": pressed fill} for a control whose text is label."""
+    return {"": fill, "active": mix(fill, label, HOVER_LAYER), "pressed": mix(fill, label, PRESS_LAYER)}
+
+
+use(CURRENT)
+
+
+# Buttons are drawn as images so they can be round. Tk paints a ttk widget's own background under its image,
+# so the corners are mixed with the colour of whatever the button sits on: every style exists once per
+# background, made the first time a button appears on it (see _fit_button).
+BUTTON_KINDS = {  # style: (corner, bold, padding)
+    "TButton": ("pill", False, (16, 6)),
+    "Tool.TButton": ("pill", False, (12, 6)),
+    "Picked.Tool.TButton": ("pill", False, (12, 6)),
+    "Accent.TButton": ("pill", True, (20, 7)),
+    "Chip.TButton": ("chip", False, (14, 6)),
+    "ChipOn.TButton": ("chip", False, (14, 6)),
+}
+
+
+def _button_look(kind, background):
+    """{state: (fill, edge)} and {state: text colour} for a button style drawn on background."""
+    if kind == "Accent.TButton":
+        fill, label, edge = BLUE, ACCENT_TEXT, None
+    elif kind in ("Picked.Tool.TButton", "ChipOn.TButton"):
+        fill, label, edge = SELECTED, SELECTED_TEXT, None
+    elif kind == "Tool.TButton":
+        fill, label, edge = background, NAVY, None
+    elif kind == "Chip.TButton":
+        fill, label, edge = background, NAVY, OUTLINE
+    else:
+        fill, label, edge = TONAL, TONAL_TEXT, None
+    layers = state_layers(fill, label)
+    fills = {state: (colour, edge or colour) for state, colour in layers.items()}
+    quiet = fill == background  # text and chip buttons keep no container when disabled
+    off_fill = background if quiet else mix(background, NAVY, 0.06)
+    fills["disabled"] = (off_fill, edge and mix(background, NAVY, 0.10) or off_fill)
+    return fills, {"": label, "disabled": mix(off_fill, NAVY, 0.38)}
+
+
+def _button_art(px, corner, fill, edge, background):
+    # A nine-slice picture: round corners of radius, and a plain middle that Tk stretches to the button's size.
+    radius = px(15) if corner == "pill" else px(8)
+    border, middle, fine = radius + 1, 8, 4
+    side = border * 2 + middle
+    image = Image.new("RGB", (side * fine, side * fine), background)
+    ImageDraw.Draw(image).rounded_rectangle((0, 0, side * fine - 1, side * fine - 1), radius=radius * fine,
+                                            fill=fill, outline=edge, width=max(fine, px(1) * fine))
+    return image.resize((side, side), Image.Resampling.LANCZOS), border
+
+
+def _button_variant(root, style, base, background):
+    """The name of base drawn on background, creating it on first use."""
+    if background.lower() == SURFACE.lower():
+        return base
+    name = f"{background.lstrip('#').lower()}{CURRENT}.{base}"
+    made = root.__dict__.setdefault("button_variants", set())
+    if name not in made:
+        made.add(name)
+        _round_button(root, style, name, base, background)
+    return name
+
+
+def _round_button(root, style, name, kind, background):
+    px = root.px_for_theme
+    corner, bold, padding = BUTTON_KINDS[kind]
+    fills, texts = _button_look(kind, background)
+    pictures = root.__dict__.setdefault("button_pictures", {})
+    art = {state: _button_art(px, corner, *colours, background) for state, colours in fills.items()}
+    border = art[""][1]
+    element = name.replace(".", "_") + ".border"
+    if element in pictures:
+        for state, (image, _) in art.items():
+            pictures[element][state].paste(image)
+    else:
+        pictures[element] = {state: ImageTk.PhotoImage(image, master=root) for state, (image, _) in art.items()}
+        made = pictures[element]
+        style.element_create(element, "image", made[""], ("disabled", made["disabled"]), ("pressed", made["pressed"]),
+                             ("active", made["active"]), border=border, padding=px(2), sticky="nsew")
+    style.layout(name, [(element, {"sticky": "nsew", "children": [("Button.padding", {"sticky": "nsew", "children": [
+        ("Button.label", {"sticky": "nsew"})]})]})])
+    style.configure(name, padding=px(*padding), background=background, foreground=texts[""], anchor="center",
+                    font=(FONT, 10, "bold") if bold else (FONT, 10), focuscolor=background, width=0)
+    style.map(name, foreground=[("disabled", texts["disabled"])], background=[("disabled", background)])
+
+
+def _fit_button(event):
+    """Give a button the variant of its style drawn on its parent's colour, the first time it is shown."""
+    button = event.widget
+    try:
+        current = str(button.cget("style")) or "TButton"
+        base = current.split(".", 1)[1] if current.split(".", 1)[0].endswith(("light", "dark")) else current
+        if base not in BUTTON_KINDS:
+            return
+        parent = button.nametowidget(button.winfo_parent())
+        try:
+            background = str(parent.cget("background"))
+        except tk.TclError:  # a ttk frame
+            background = ttk.Style(button).lookup(str(parent.cget("style")) or parent.winfo_class(), "background") or SURFACE
+        if not background.startswith("#"):
+            red, green, blue = button.winfo_rgb(background)
+            background = f"#{red >> 8:02x}{green >> 8:02x}{blue >> 8:02x}"
+        wanted = _button_variant(button._root(), ttk.Style(button), base, background)
+        if wanted != current:
+            button.configure(style=wanted)
+    except (tk.TclError, KeyError, ValueError):
+        pass
+
+
+def _search_field(root, style, px):
+    """A filled, round search field that shows a teal ring while typing (Search.TEntry)."""
+    pictures = root.__dict__.setdefault("button_pictures", {})
+    plain, border = _button_art(px, "pill", FIELD, FIELD, SURFACE)
+    focused, _ = _button_art(px, "pill", FIELD, BLUE, SURFACE)
+    if "Search.field" in pictures:
+        pictures["Search.field"][""].paste(plain)
+        pictures["Search.field"]["focus"].paste(focused)
+    else:
+        made = pictures["Search.field"] = {"": ImageTk.PhotoImage(plain, master=root),
+                                           "focus": ImageTk.PhotoImage(focused, master=root)}
+        style.element_create("Search.field", "image", made[""], ("focus", made["focus"]), border=border,
+                             padding=px(2), sticky="nsew")
+    style.layout("Search.TEntry", [("Search.field", {"sticky": "nsew", "children": [("Entry.padding", {
+        "sticky": "nsew", "children": [("Entry.textarea", {"sticky": "nsew"})]})]})])
+    style.configure("Search.TEntry", padding=px(14, 6), fieldbackground=FIELD, background=SURFACE, foreground=NAVY,
+                    insertcolor=NAVY, selectbackground=BLUE, selectforeground=ACCENT_TEXT)
 
 
 def _scale_art(px, background):
@@ -350,12 +488,10 @@ def apply(root, px):
     style = ttk.Style(root)
     style.theme_use("clam")
     style.configure(".", font=(FONT, 10), background=SURFACE, foreground=NAVY)
-    flat_button(style, "TButton", padding=px(11, 5), fill=SURFACE, edge=FIELD_LINE, hover=HOVER)
-    flat_button(style, "Tool.TButton", padding=px(9, 5), fill=SURFACE, edge=SURFACE, hover=HOVER)
-    flat_button(style, "Picked.Tool.TButton", padding=px(9, 5), fill=SELECTED, edge=SELECTED, hover=SELECTED,
-                text=SELECTED_TEXT)
-    flat_button(style, "Accent.TButton", padding=px(17, 6), fill=BLUE, edge=BLUE, hover=ACCENT_HOVER,
-                text=ACCENT_TEXT, off_fill=OFF_FILL, off_text=OFF_TEXT, font=(FONT, 10, "bold"))
+    root.px_for_theme = px
+    for kind in BUTTON_KINDS:
+        _round_button(root, style, kind, kind, SURFACE)
+    _search_field(root, style, px)
     for field in ("TEntry", "TCombobox"):
         style.configure(field, padding=px(5, 3), fieldbackground=SURFACE, foreground=NAVY, bordercolor=FIELD_LINE,
                         lightcolor=SURFACE, darkcolor=SURFACE, insertcolor=NAVY, selectbackground=BLUE,
@@ -389,10 +525,7 @@ def apply(root, px):
         # Tk on macOS takes the image height as the heading's minimum height.
         root.heading_underline = tk.PhotoImage(master=root, width=512, height=4 if sys.platform == "darwin" else 64)
         style.element_create("Underline.heading", "image", root.heading_underline, border=(0, 0, 0, 1), sticky="nsew")
-        def point(event):
-            if isinstance(event.widget, ttk.Button):
-                event.widget.configure(cursor="" if event.widget.instate(["disabled"]) else "hand2")
-        root.bind_class("TButton", "<Enter>", point, add="+")
+        root.bind_class("TButton", "<Map>", _fit_button, add="+")
     height = root.heading_underline.height()
     root.heading_underline.put(SURFACE, to=(0, 0, 512, height - 1))
     root.heading_underline.put(LINE, to=(0, height - 1, 512, height))
@@ -402,18 +535,38 @@ def apply(root, px):
     style.layout("Nav.Treeview", [("Treeview.treearea", {"sticky": "nswe"})])
     style.layout("Nav.Treeview.Item", [("Treeitem.padding", {"sticky": "nswe", "children": [
         ("Treeitem.text", {"sticky": "we"})]})])
-    style.configure("Nav.Treeview", background=SIDE, fieldbackground=SIDE, rowheight=px(30))
+    style.configure("Nav.Treeview", background=SIDE, fieldbackground=SIDE, rowheight=px(34))
     style.configure("Nav.Treeview.Item", padding=px(9, 0))
     style.layout("Group.Treeview", [("Treeview.treearea", {"sticky": "nswe"})])
     style.layout("Group.Treeview.Item", [("Treeitem.padding", {"sticky": "nswe", "children": [
         ("Treeitem.image", {"side": "left", "sticky": ""}), ("Treeitem.text", {"sticky": "we"})]})])
     style.configure("Group.Treeview", background=SURFACE, fieldbackground=SURFACE, rowheight=px(52))
     style.configure("Group.Treeview.Item", padding=px(7, 0))
-    style.configure("TProgressbar", troughcolor=LINE, background=BLUE, bordercolor=LINE, lightcolor=BLUE,
-                    darkcolor=BLUE, thickness=px(6))
+    style.configure("TProgressbar", troughcolor=SELECTED, background=BLUE, bordercolor=SELECTED, lightcolor=BLUE,
+                    darkcolor=BLUE, thickness=px(4))
     style.configure("TSeparator", background=LINE, lightcolor=LINE, darkcolor=LINE, bordercolor=LINE)
     _flat_scales(root, style, px)
     return style
+
+
+def link(label, hover=None):
+    """Make a text label answer the pointer like a link: underlined (and recoloured to hover) while under it."""
+    def font(underline):
+        current = tkfont.Font(root=label, font=label.cget("font")).actual()
+        label.configure(font=(current["family"], current["size"], *([current["weight"]] if current["weight"] == "bold"
+                                                                     else []), *(["underline"] if underline else [])))
+    rest = label.cget("fg")
+    def enter(_):
+        font(True)
+        if hover:
+            label.configure(fg=hover)
+    def leave(_):
+        font(False)
+        if hover:
+            label.configure(fg=rest)
+    label.bind("<Enter>", enter, add="+")
+    label.bind("<Leave>", leave, add="+")
+    return label
 
 
 def hover_rows(tree, colour):
@@ -426,7 +579,6 @@ def hover_rows(tree, colour):
                 tree.item(item, tags=[t for t in tree.item(item, "tags") if t != "hover"])
         if row and not tree.tag_has("hover", row) and "group" not in tree.item(row, "tags"):
             tree.item(row, tags=(*tree.item(row, "tags"), "hover"))
-        tree.configure(cursor="hand2" if row and "group" not in tree.item(row, "tags") else "")
     tree.bind("<Motion>", move, add="+")
     tree.bind("<Leave>", lambda _: move(), add="+")
 
@@ -440,10 +592,10 @@ def stripe(tree):
 class Placeholder:
     """Hint text shown inside an empty, unfocused entry. The entry's own value stays empty."""
 
-    def __init__(self, entry, variable, text, px):
+    def __init__(self, entry, variable, text, px, background=None, inset=7):
         self.variable, self.focused = variable, False
-        self.label = ttk.Label(entry, text=text, foreground=FAINT, background=SURFACE, cursor="xterm")
-        self.inset = px(7)
+        self.label = ttk.Label(entry, text=text, foreground=FAINT, background=background or SURFACE, cursor="xterm")
+        self.inset = px(inset)
         self.label.bind("<Button-1>", lambda _: entry.focus_set())
         entry.bind("<FocusIn>", lambda _: self.update(True), add="+")
         entry.bind("<FocusOut>", lambda _: self.update(False), add="+")

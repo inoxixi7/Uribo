@@ -60,8 +60,7 @@ def create_text_dialog(parent, px, *, title, height, width=58, intro=None, headi
     scroll.pack(side="right", fill="y")
     foot = tk.Frame(frame, bg=theme.SURFACE)
     foot.pack(fill="x", pady=px(14, 0))
-    link = tk.Label(foot, text=link_text, bg=theme.SURFACE, fg=theme.BLUE, cursor="hand2",
-                    font=(theme.FONT, 10, "underline"))
+    link = theme.link(tk.Label(foot, text=link_text, bg=theme.SURFACE, fg=theme.BLUE, font=(theme.FONT, 10)))
     link.pack(side="left")
     link.bind("<Button-1>", lambda _: on_link())
     buttons = tk.Frame(foot, bg=theme.SURFACE)

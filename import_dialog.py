@@ -415,7 +415,8 @@ class ImportDialog(tk.Toplevel):
         self.lyrics_import_btn = ttk.Button(lyr_top, text=tr("导入 .lrc"), command=self.pick_lyrics_file)
         self.lyrics_import_btn.grid(row=0, column=2)
         self.settings_link = tk.Label(edit, text=tr("默认规格、封面方式和歌词处理在「设置」里更改"), bg=theme.SURFACE,
-                                      fg=theme.BLUE, cursor="hand2", font=(theme.FONT, 9), anchor="w")
+                                      fg=theme.BLUE, font=(theme.FONT, 9), anchor="w")
+        theme.link(self.settings_link)
         self.settings_link.bind("<Button-1>", lambda _: self.open_settings())
         if self.on_open_settings is not None:
             self.settings_link.grid(row=6, sticky="w", pady=px(6, 0))

@@ -23,7 +23,7 @@ cpuarch.import_wasmtime()
 from iPodDB.library import FileDependency, IPodLibrary, PreparedLyrics, WriteResources
 from library import (CDB, DB, EMPTY_SD_DIGEST, MUSIC, PLAY_COUNTS, SD, SQLITE_DIR, SQLITE_NAMES, STAGE, Device, delete_playlist,
                      editable_playlist, fingerprint, inside, is_managed_media, is_podcast, is_video,
-                     listening, playlist_edit, playlist_entries, prepared_database, read_sqlite_sources,
+                     listening, order_playlist, playlist_edit, playlist_entries, prepared_database, read_sqlite_sources,
                      remember_guid, select_additions, validate_playlist_name, with_listening, without_tracks,
                      write_file)
 from lyrics import (DEFAULT_LYRICS_MODE, LYRICS_MODES, clean_lyrics, has_timestamps, mp3_needs_v23_lyrics,
@@ -1423,7 +1423,7 @@ def send_batches(device, keys, reviewed, formats, *, lyrics_mode=DEFAULT_LYRICS_
 def transfer_with_duplicates(device, reviewed, backups, report=lambda _: None, *,
                              decisions=None, match_existing=None, playlist_id=None, new_playlist_name=None,
                              cover_mode=DEFAULT_COVER_MODE, failed_out=None, lyrics_mode=DEFAULT_LYRICS_MODE,
-                             cancelled=None):
+                             cancelled=None, locations_out=None):
     """Execute a reviewed import batch honoring per-item skip / replace / keep_both duplicate resolutions.
 
     cancelled stops the first phase (adding the new songs) like transfer() does. Once those are committed, the
@@ -1436,6 +1436,8 @@ def transfer_with_duplicates(device, reviewed, backups, report=lambda _: None, *
     Every replacement phase stages its successor journal before swapping the database. The committed
     pairs survive a disconnect between batches or during playlist/rating migration and are resumed by
     recover_interrupted(). Returns (added_new, skipped_total, replaced_count, backup).
+
+    locations_out, a dict, receives the iPod location (as in Track.metadata.location) of every item written.
     """
     decisions = decisions or {}
     match_existing = match_existing or {}
@@ -1516,6 +1518,7 @@ def transfer_with_duplicates(device, reviewed, backups, report=lambda _: None, *
                 first[0] = False
         else:
             batch_report = report
+        batch_locations = {}
         try:
             if part > 1:
                 current = Device.open(device.root, guid_hex)
@@ -1530,7 +1533,7 @@ def transfer_with_duplicates(device, reviewed, backups, report=lambda _: None, *
                 playlist_id=target, new_playlist_name=new_name,
                 cover_mode=cover_mode, allow_duplicate_files=frozenset(allow_dup_keys.intersection(keys)),
                 extra_playlist_track_ids=extra,
-                added_locations_out={}, _replacement=replacement,
+                added_locations_out=batch_locations, _replacement=replacement,
                 failed_out=failed_out,
                 lyrics_mode=lyrics_mode,
                 cancelled=cancelled,
@@ -1548,6 +1551,8 @@ def transfer_with_duplicates(device, reviewed, backups, report=lambda _: None, *
             diagnostics.log.warning("分批传输在第 %d/%d 批停止：%s", part, len(batches), exc)
             stopped = exc
             break
+        if locations_out is not None:
+            locations_out.update(batch_locations)
         added += batch_added
         post_skipped += batch_skipped
         done_keys.extend(keys)
@@ -1575,6 +1580,34 @@ def transfer_with_duplicates(device, reviewed, backups, report=lambda _: None, *
                               replaced=replaced_count, backup=backup, done_keys=(*skipped_keys, *done_keys),
                               parts=len(batches), done_parts=done_parts)
     return max(0, added - replaced_count), pre_skipped + post_skipped, replaced_count, backup
+
+
+def apply_playlist_order(device, name, order, backups, report=lambda _: None, *, locations, decisions, match_existing):
+    """Arrange the ordinary playlist called name in order, the source files of a playlist file just sent.
+
+    A send adds its new songs first and the songs already on the iPod after them. locations (source key ->
+    iPod location, from transfer_with_duplicates) and the skipped duplicates (match_existing where decisions
+    say "skip") say which track each source became; one small commit then puts every entry where the file
+    has it, repeats included. Returns the backup of that commit, or None when nothing had to move.
+    """
+    snap = device.library.snapshot
+    wanted = name.strip().casefold()
+    playlist = next((p for p in snap.playlists if editable_playlist(p) and (p.name or "").strip().casefold() == wanted),
+                    None)
+    if playlist is None:
+        return None
+    by_location = {t.metadata.location: t.track_id for t in snap.tracks if t.metadata.location}
+    ids = []
+    for key in order:
+        if key in locations:
+            ids.append(by_location.get(locations[key]))
+        elif decisions.get(key) == "skip" and key in match_existing:
+            ids.append(match_existing[key])
+    desired = order_playlist(snap, playlist.playlist_id, [i for i in ids if i is not None])
+    if desired == snap:
+        return None
+    report(tr("正在按播放列表文件排列歌单顺序…"))
+    return transfer(device, (), backups, report, desired=desired)[2]
 
 
 def update_library(device, desired, backups, report=lambda _: None):

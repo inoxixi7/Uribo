@@ -755,7 +755,7 @@ class WindowsUITests(unittest.TestCase):
             ui.device = replace(copy, guid=None, readonly_reason="no_apple_usb")
             ui.render()
             window.update()
-            self.assertEqual(str(ui.device_badge["cursor"]), "hand2")
+            self.assertEqual(str(ui.device_badge["cursor"]), "")  # the pointer stays an arrow everywhere
             with patch.object(app.messagebox, "showinfo") as info:
                 ui.device_badge.event_generate("<Button-1>")
                 window.update()

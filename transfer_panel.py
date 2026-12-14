@@ -57,7 +57,7 @@ class TransferPanel(tk.Frame):
         self.bar.grid(row=0, column=0, sticky="ew")
         self.stats = tk.Label(self.bar_row, bg=theme.BAR, fg=theme.MUTED, font=(theme.FONT, 9), anchor="e")
         self.stats.grid(row=0, column=1, padx=px(12, 0))
-        self.failures = tk.Label(self, bg=theme.BAR, fg=theme.BLUE, cursor="hand2", font=(theme.FONT, 9), anchor="w")
+        self.failures = theme.link(tk.Label(self, bg=theme.BAR, fg=theme.BLUE, font=(theme.FONT, 9), anchor="w"))
         self.failures.bind("<Button-1>", lambda _: self.on_failures())
         self.buttons = tk.Frame(self, bg=theme.BAR)
         self.buttons.grid(row=0, column=1, rowspan=3, sticky="ne", padx=px(16, 0))

@@ -291,11 +291,11 @@ class CoverSearchDialog(tk.Toplevel):
         self.status_var.set(tr("找到 {n} 个候选结果，点击选择封面（双击直接应用）。", n=len(hits)))
         for idx, cand in enumerate(hits):
             card = tk.Frame(self.cards_frame, bg=theme.SURFACE, padx=px(10), pady=px(8),
-                            highlightthickness=2, highlightbackground=theme.LINE, cursor="hand2")
+                            highlightthickness=2, highlightbackground=theme.LINE)
             card.grid(row=idx, sticky="ew", pady=px(0, 8))
             card.columnconfigure(1, weight=1)
             canvas = tk.Canvas(card, width=thumb_side, height=thumb_side, bg=theme.SIDE, bd=0,
-                               highlightthickness=1, highlightbackground=theme.LINE, cursor="hand2")
+                               highlightthickness=1, highlightbackground=theme.LINE)
             canvas.grid(row=0, column=0, rowspan=3, sticky="nw", padx=px(0, 12))
             center = thumb_side // 2 + 1
             canvas.create_text(center, center, text="…", fill=theme.MUTED, font=(theme.FONT, 9))

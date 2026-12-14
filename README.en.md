@@ -55,6 +55,17 @@ The **iPod touch** (all generations) runs iOS and does not use the disk-mode lib
    Before starting, the app estimates how much space the batch needs on the iPod and in the computer's temp folder. If the iPod is too full it says how much is missing and writes nothing. Sending thousands of songs needs a lot of disk space for converted copies and artwork, so the app splits the job into batches that fit the temp folder (at most 500 items each). Each batch is committed and its temp files are removed before the next one is prepared, and the panel shows "Batch 2/8". A new playlist is created once, and the songs go in in their original order. You can cancel at the start of each batch; if you cancel or something fails, the batches already committed stay on the iPod and the rest stay in the queue, so you can just send again. When space runs out, the message says whether it is the computer's temp folder, the backup disk or the iPod. The temp folder is the system's by default; move it to a larger disk in "Settings → Transfer → Temp Folder" (not on the iPod).
 5. When sending is done, click "Eject" in the device sidebar. Unplug once it says the iPod was ejected, then find the new songs or playlists in the iPod's own Music menu. If Windows says the device is in use, close the program or folder window using it and click again. A read-only iPod can be ejected too; the button is disabled when a library copy on the computer is open.
 
+## Computer library and playlist files
+
+**Computer Library** in the sidebar manages the music on your computer, with or without an iPod connected:
+
+- Click **Add Music Folder** and ClassicDrop scans it (subfolders included). Browse by Albums · Artists · Songs · Playlists. Albums show as a cover grid, using `cover.jpg` / `folder.jpg` or the embedded artwork, with a coloured placeholder for albums without one. **Rescan** only reads new and changed files.
+- **Playlists** are kept on the computer: create, rename, move songs up or down, remove, delete; select songs in any view and use **Add to Playlist** or the right-click menu. `.m3u` / `.m3u8` files in the library folders become playlists the first time they're found. You can also **Import File** or **Export M3U8** (relative paths, UTF-8).
+- **Send to iPod** puts the selected songs, or a whole playlist, in the queue. A playlist becomes an iPod playlist of the same name (numbered if the name is taken) **in the playlist's order**, including songs that were already on the iPod and skipped.
+- Without a library, click **Import Playlist** at the bottom or drop an `.m3u` / `.m3u8` / `.pls` on the window. Relative, absolute, `file://` and Windows drive paths are understood; entries not found on this computer are listed before the rest is queued.
+
+The library index lives in `local_library.json` next to the settings file. Deleting it only clears the Computer Library lists; no music files are touched.
+
 ## Formats
 
 - **Apple Lossless (ALAC)** is the default for FLAC, integer PCM WAV, APE, WV, TTA, AIFF and lossless CUE images. Mono or stereo sources up to 24-bit / 48 kHz (inclusive) keep their sample rate and every sample: 16-bit / 44.1 kHz, 24-bit / 44.1 kHz and 24-bit / 48 kHz each come out as M4A at their own spec.

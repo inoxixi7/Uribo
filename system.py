@@ -81,6 +81,20 @@ def open_folder(path):
         subprocess.run(["open", str(path)], check=False)
 
 
+def reveal(path):
+    """Show a file selected in Finder or Explorer; elsewhere open its folder."""
+    path = Path(path)
+    try:
+        if MAC:
+            subprocess.Popen(["open", "-R", str(path)])
+        elif WINDOWS:
+            subprocess.Popen(["explorer", "/select,", str(path)])
+        else:
+            open_folder(path.parent)
+    except OSError:
+        open_folder(path.parent)
+
+
 def volumes():
     """Drive letters on Windows, real mount points under /Volumes on macOS."""
     if WINDOWS:

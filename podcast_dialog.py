@@ -232,11 +232,11 @@ class PodcastFeedDialog(tk.Toplevel):
             bg = theme.SURFACE if active else theme.SIDE
             border = theme.BLUE if active else theme.SIDE
             card = tk.Frame(self.sub_frame, bg=bg, padx=px(8), pady=px(6),
-                            highlightthickness=1, highlightbackground=border, cursor="hand2")
+                            highlightthickness=1, highlightbackground=border)
             card.grid(row=idx, sticky="ew", pady=px(0, 4))
             card.columnconfigure(1, weight=1)
             cv = tk.Canvas(card, width=px(36), height=px(36), bg=theme.BAR, bd=0,
-                           highlightthickness=1, highlightbackground=theme.LINE, cursor="hand2")
+                           highlightthickness=1, highlightbackground=theme.LINE)
             cv.grid(row=0, column=0, rowspan=2, padx=px(0, 8))
             cached = self.sub_photos.get(sub.feed_url)
             if cached is not None:
@@ -244,11 +244,11 @@ class PodcastFeedDialog(tk.Toplevel):
             else:
                 cv.create_text(px(18) + 1, px(18) + 1, text=tr("播"), fill=theme.MUTED, font=(theme.FONT, 8))
             t_lbl = tk.Label(card, text=sub.title, bg=bg, fg=theme.NAVY, anchor="w",
-                             font=(theme.FONT, 9, "bold"), cursor="hand2")
+                             font=(theme.FONT, 9, "bold"))
             t_lbl.grid(row=0, column=1, sticky="ew")
             who = sub.author or tr("RSS 订阅")
             a_lbl = tk.Label(card, text=tr("有声书 · {who}", who=who) if sub.is_audiobook else who, bg=bg, fg=theme.MUTED, anchor="w",
-                             font=(theme.FONT, 8), cursor="hand2")
+                             font=(theme.FONT, 8))
             a_lbl.grid(row=1, column=1, sticky="ew")
             for w in (card, cv, t_lbl, a_lbl):
                 w.bind("<Button-1>", lambda _, u=sub.feed_url: self.select_subscription(u))
@@ -473,19 +473,19 @@ class PodcastFeedDialog(tk.Toplevel):
             self.status_var.set(tr("找到 {n} 个播客节目，可直接点「订阅」收藏或「查看单集」。", n=len(shows)))
         for idx, show in enumerate(shows):
             card = tk.Frame(self.items_frame, bg=theme.SURFACE, padx=px(10), pady=px(8),
-                            highlightthickness=1, highlightbackground=theme.LINE, cursor="hand2")
+                            highlightthickness=1, highlightbackground=theme.LINE)
             card.grid(row=idx, sticky="ew", pady=px(0, 6))
             card.columnconfigure(1, weight=1)
             cv = tk.Canvas(card, width=px(48), height=px(48), bg=theme.SIDE, bd=0,
-                           highlightthickness=1, highlightbackground=theme.LINE, cursor="hand2")
+                           highlightthickness=1, highlightbackground=theme.LINE)
             cv.grid(row=0, column=0, rowspan=2, padx=px(0, 10))
             cv.create_text(px(24) + 1, px(24) + 1, text="…", fill=theme.MUTED, font=(theme.FONT, 8))
             t_lbl = tk.Label(card, text=show.title, bg=theme.SURFACE, fg=theme.NAVY, anchor="w",
-                             font=(theme.FONT, 10, "bold"), cursor="hand2")
+                             font=(theme.FONT, 10, "bold"))
             t_lbl.grid(row=0, column=1, sticky="ew")
             sub = " · ".join(p for p in (show.author, show.genre) if p) or show.feed_url
             s_lbl = tk.Label(card, text=sub, bg=theme.SURFACE, fg=theme.MUTED, anchor="w",
-                             font=(theme.FONT, 9), cursor="hand2")
+                             font=(theme.FONT, 9))
             s_lbl.grid(row=1, column=1, sticky="ew", pady=px(2, 0))
             actions = tk.Frame(card, bg=theme.SURFACE)
             actions.grid(row=0, column=2, rowspan=2, padx=px(8, 0))

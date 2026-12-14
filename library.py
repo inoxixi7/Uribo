@@ -1461,6 +1461,23 @@ def delete_playlist(snapshot, playlist_id):
     return replace(snapshot, playlists=tuple(p for p in snapshot.playlists if p.playlist_id != playlist_id))
 
 
+def order_playlist(snapshot, playlist_id, track_ids):
+    """The playlist's entries arranged as track_ids lists them, repeats included.
+
+    A track listed more often than the playlist holds it gets more entries; entries of tracks that track_ids
+    leaves out keep their relative order after the listed ones. Ids that are not in the library are ignored.
+    """
+    original = _ordinary_playlist(snapshot, playlist_id)
+    known = {t.track_id for t in snapshot.tracks}
+    wanted = [i for i in track_ids if i in known]
+    listed = set(wanted)
+    members = (*wanted, *(e.track_id for e in original.entries if e.track_id not in listed))
+    entries = tuple(replace(e, position=n) for n, e in enumerate(playlist_entries(members, original.entries)))
+    if tuple(e.track_id for e in entries) == original.track_ids:
+        return snapshot
+    return _with_playlist(snapshot, replace(original, entries=entries, sort_order=PlaylistSortOrder.MANUAL))
+
+
 def move_playlist_entries(snapshot, playlist_id, entry_ids, step):
     original = _ordinary_playlist(snapshot, playlist_id)
     entries = list(original.entries)
