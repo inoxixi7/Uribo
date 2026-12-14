@@ -94,12 +94,17 @@ def _font_files():
 
 
 class LocalLibraryPanel(tk.Frame):
-    def __init__(self, master, px, *, store, on_send, on_queue, on_status, on_changed=None):
+    def __init__(self, master, px, *, store, on_send, on_queue, on_status, on_changed=None, segments=True,
+                 actions_parent=None):
         """on_send(name, paths) sends paths (in order) to the iPod as playlist name, or as loose songs when name
-        is None; on_queue(paths) puts songs in the import preview; on_status(text) shows a line in the status bar."""
+        is None; on_queue(paths) puts songs in the import preview; on_status(text) shows a line in the status bar.
+        segments=False leaves out the 专辑 · 艺人 · 歌曲 · 歌单 chips, for a window that picks the mode itself;
+        actions_parent then holds 重新扫描 and 音乐文件夹 (self.action_bar, for the window to show and hide)."""
         super().__init__(master, bg=theme.SURFACE)
         self.px = px
         self.store = store
+        self.with_segments = segments
+        self.actions_parent = actions_parent
         self.on_send, self.on_queue, self.on_status, self.on_changed = on_send, on_queue, on_status, on_changed
         self.library = local_library.LocalLibrary.load(store) if store else local_library.LocalLibrary()
         self.mode = "albums"
@@ -128,12 +133,15 @@ class LocalLibraryPanel(tk.Frame):
         px = self.px
         self.columnconfigure(0, weight=1)
         self.rowconfigure(1, weight=1)
-        bar = tk.Frame(self, bg=theme.SURFACE)
-        bar.grid(row=0, sticky="ew", pady=px(14, 12))
+        bar = self.action_bar = tk.Frame(self.actions_parent or self, bg=theme.SURFACE)
+        if self.actions_parent is None:
+            bar.grid(row=0, sticky="ew", pady=px(14, 12))
+        else:
+            self.rowconfigure(0, minsize=px(14))  # the gap under the window's heading
         segments = tk.Frame(bar, bg=theme.SURFACE)
         segments.pack(side="left")
         self.segment_buttons = {}
-        for mode, label in MODES:
+        for mode, label in MODES if self.with_segments else ():
             button = ttk.Button(segments, text=tr(label), style="Chip.TButton", command=lambda m=mode: self.set_mode(m))
             button.pack(side="left", padx=px(0, 6))
             self.segment_buttons[mode] = button
@@ -162,23 +170,24 @@ class LocalLibraryPanel(tk.Frame):
         self.list_box = tk.Frame(self.body, bg=theme.SURFACE)
         self.list_box.columnconfigure(1, weight=1)
         self.list_box.rowconfigure(0, weight=1)
-        self.side_pane = tk.Frame(self.list_box, bg=theme.SIDE, width=px(230))
+        self.side_pane = tk.Frame(self.list_box, bg=theme.SURFACE, width=px(230))
         self.side_pane.grid_propagate(False)
         self.side_pane.columnconfigure(0, weight=1)
         self.side_pane.rowconfigure(0, weight=1)
-        self.side = ttk.Treeview(self.side_pane, style="Nav.Treeview", show="tree", selectmode="browse",
+        tk.Frame(self.side_pane, bg=theme.LINE, width=1).grid(row=0, column=2, rowspan=2, sticky="ns")
+        self.side = ttk.Treeview(self.side_pane, style="Pane.Treeview", show="tree", selectmode="browse",
                                  columns=("count",))
         self.side.column("#0", stretch=True)
         self.side.column("count", width=px(46), stretch=False, anchor="e")
-        self.side.grid(row=0, column=0, sticky="nsew", padx=px(6), pady=px(6))
+        self.side.grid(row=0, column=0, sticky="nsew", padx=px(0, 6), pady=px(0, 6))
         self.side.bind("<<TreeviewSelect>>", self._side_selected)
-        theme.hover_rows(self.side, theme.NAV_HOVER)
-        side_scroll = ttk.Scrollbar(self.side_pane, orient="vertical", style="Side.Vertical.TScrollbar",
+        theme.hover_rows(self.side, theme.HOVER)
+        side_scroll = ttk.Scrollbar(self.side_pane, orient="vertical",
                                     command=self.side.yview)
         side_scroll.grid(row=0, column=1, sticky="ns")
         self.side.configure(yscrollcommand=side_scroll.set)
-        self.side_actions = tk.Frame(self.side_pane, bg=theme.SIDE)
-        self.side_actions.grid(row=1, columnspan=2, sticky="ew", padx=px(8), pady=px(0, 8))
+        self.side_actions = tk.Frame(self.side_pane, bg=theme.SURFACE)
+        self.side_actions.grid(row=1, columnspan=2, sticky="ew", padx=px(0, 14), pady=px(0, 2))
         self.side_actions.columnconfigure((0, 1), weight=1)
         ttk.Button(self.side_actions, text=tr("＋ 新建歌单"), command=self.new_playlist).grid(
             row=0, column=0, sticky="ew", padx=px(0, 3))
@@ -195,8 +204,8 @@ class LocalLibraryPanel(tk.Frame):
         self.head_cover = tk.Label(head, bg=theme.SURFACE, bd=0)
         self.head_cover.grid(row=0, column=0, rowspan=3, sticky="nw", padx=px(0, 18))
         self.head_kicker = tk.Label(head, bg=theme.SURFACE, fg=theme.BLUE, font=(theme.FONT, 9, "bold"), anchor="w")
-        self.head_kicker.grid(row=0, column=1, sticky="sw")
-        self.head_title = tk.Label(head, bg=theme.SURFACE, fg=theme.NAVY, font=(theme.FONT, 17, "bold"),
+        # (head_kicker is kept for the code that fills it, but not shown: the page title already says what it is.)
+        self.head_title = tk.Label(head, bg=theme.SURFACE, fg=theme.NAVY, font=(theme.DISPLAY, 18, "bold"),
                                    anchor="w", justify="left")
         self.head_title.grid(row=1, column=1, sticky="w")
         self.head_detail = tk.Label(head, bg=theme.SURFACE, fg=theme.MUTED, font=(theme.FONT, 10), anchor="w")
@@ -239,14 +248,15 @@ class LocalLibraryPanel(tk.Frame):
 
         # Nothing added yet.
         self.empty = tk.Frame(self.body, bg=theme.SURFACE)
-        card = tk.Frame(self.empty, bg=theme.SELECTED, padx=px(34), pady=px(30))
+        card = tk.Frame(self.empty, bg=theme.CARD, padx=px(34), pady=px(30), highlightthickness=1,
+                        highlightbackground=theme.LINE)
         card.place(relx=0.5, rely=0.42, anchor="center")
-        tk.Label(card, text=tr("把电脑上的音乐整理成曲库"), bg=theme.SELECTED, fg=theme.SELECTED_TEXT,
+        tk.Label(card, text=tr("把电脑上的音乐整理成曲库"), bg=theme.CARD, fg=theme.NAVY,
                  font=(theme.FONT, 16, "bold")).pack(anchor="w")
         tk.Label(card, text=tr("添加存放音乐的文件夹，按专辑、艺人和歌曲浏览，在电脑上编排歌单，\n再连同顺序一起传进 iPod。文件夹里的 .m3u / .m3u8 歌单会自动收进来。"),
-                 bg=theme.SELECTED, fg=theme.SELECTED_TEXT, font=(theme.FONT, 10), justify="left").pack(
+                 bg=theme.CARD, fg=theme.MUTED, font=(theme.FONT, 10), justify="left").pack(
             anchor="w", pady=px(8, 18))
-        buttons = tk.Frame(card, bg=theme.SELECTED)
+        buttons = tk.Frame(card, bg=theme.CARD)
         buttons.pack(anchor="w")
         ttk.Button(buttons, text=tr("＋ 添加音乐文件夹"), style="Accent.TButton", command=self.add_folder).pack(side="left")
         ttk.Button(buttons, text=tr("导入播放列表文件"), command=self.import_playlist).pack(side="left", padx=px(8, 0))
@@ -278,7 +288,19 @@ class LocalLibraryPanel(tk.Frame):
             self.on_changed()
 
     def counter(self):
+        """What the current page lists, counted: albums, artists, songs or playlists."""
+        if self.mode == "albums":  # inside an album too: the page title stays 专辑; its songs are in the detail
+            return tr("{n} 张专辑", n=len(self.library.albums()))
+        if self.mode == "artists":
+            return tr("{n} 位艺人", n=len(self.library.artists()))
+        if self.mode == "playlists":
+            return tr("{n} 个歌单", n=len(self.library.playlists))
         return tr("{n} 首", n=len(self.library.tracks))
+
+    def counts(self):
+        """{mode: count} for a sidebar: songs and playlists (albums and artists would mean grouping every time)."""
+        return {"albums": "", "artists": "", "songs": len(self.library.tracks) or "",
+                "playlists": len(self.library.playlists) or ""}
 
     def set_query(self, query):
         if query != self.query:
@@ -311,7 +333,7 @@ class LocalLibraryPanel(tk.Frame):
             self.empty.grid(row=0, column=0, sticky="nsew")
             self._buttons()
             return
-        if self.mode == "albums" and self.album is None:
+        if self.mode == "albums":  # inside an album too: the page title stays 专辑; its songs are in the detail
             self.grid_box.grid(row=0, column=0, sticky="nsew")
             self._draw_grid(reset=True)
         else:
@@ -347,7 +369,7 @@ class LocalLibraryPanel(tk.Frame):
                                fill=theme.MUTED, font=(theme.FONT, 11))
             canvas.configure(scrollregion=(0, 0, width, px(200)))
             return
-        title_font, detail_font = (theme.FONT, 10, "bold"), (theme.FONT, 9)
+        title_font, detail_font = (theme.DISPLAY, 11, "bold"), (theme.FONT, 9)
         measure = theme.measurer(canvas, title_font)
         measure_detail = theme.measurer(canvas, detail_font)
         cover = px(COVER)

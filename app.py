@@ -30,16 +30,18 @@ import dialogs
 from duplicates import DEFAULT_DUPLICATE_MODE, DUPLICATE_MODES, DuplicateResolutionDialog, find_duplicates
 import encoders
 import mac_update
-from import_dialog import ALL_MEDIA_TYPES, AUDIO_TYPES, ImportDialog, MEDIA_KIND_NAMES, NewPlaylist, playlist_targets
+from import_dialog import (ALL_MEDIA_TYPES, AUDIO_TYPES, ImportDialog, MEDIA_KIND_NAMES, NewPlaylist, fit_audio,
+                           playlist_targets)
 from media_player import AudioPlayer, ChunkedPlayback, VideoPreviewDialog, format_clock
 import native_photos
 from online_covers import AlbumTarget, normalize_region
 from photo_panel import PhotoPanel
-from local_panel import LocalLibraryPanel
+from local_panel import MODES as LOCAL_MODES, LocalLibraryPanel
 from playlist_files import PLAYLIST_TYPES, is_playlist_file, read_playlist, unique_playlist_name
 from podcast_dialog import PodcastFeedDialog
 from ratings import RatingMixin
 from settings_dialog import SettingsDialog
+from music_import import scan_inputs
 from transfer_panel import TransferPanel
 import theme
 from library import (CDB, DB, SD, UNSIGNABLE_REASONS, Device, MediaType, PlaylistKind, editable_playlist,
@@ -190,6 +192,9 @@ class App(RatingMixin):
         self.backup_folder = saved.get("backup_folder") if isinstance(saved.get("backup_folder"), str) else ""
         self.backup_layout = (saved.get("backup_layout") if saved.get("backup_layout") in device_backup.LAYOUTS
                               else device_backup.DEFAULT_LAYOUT)
+        # Sidebar sections folded away ("local", "device"), kept between runs.
+        folded = saved.get("collapsed")
+        self.collapsed = {k for k in folded if k in ("local", "device")} if isinstance(folded, list) else set()
         if temp_dir:
             try:
                 space.apply_temp_folder(temp_dir)
@@ -261,6 +266,8 @@ class App(RatingMixin):
         self.keys = []
         self.rows = {}
         self._layout()
+        if self.local_panel.library.roots:  # open on the computer's music when there is some
+            self.view = "local"
         self._search_trace = self.search.trace_add("write", self._search_changed)
         window.bind("<Destroy>", self._on_window_destroy, add="+")
         self.render()
@@ -287,42 +294,60 @@ class App(RatingMixin):
         side.grid(row=0, column=0, sticky="nsew")
         side.grid_propagate(False)
         side.columnconfigure(0, weight=1)
-        side.rowconfigure(3, weight=1)
-        card = tk.Frame(side, bg=theme.SURFACE)
-        card.grid(row=1, sticky="ew", padx=px(14), pady=px(20, 0))
+        side.rowconfigure(4, weight=1)
+        # The sidebar has two halves: the music on this computer, then the iPod (its card and its pages).
+        self.section_heads = {}
+        self._section_head(side, 0, "local", tr("我的音乐"), px(14))
+        self.local_box = local_box = tk.Frame(side, bg=theme.SIDE)
+        local_box.grid(row=1, sticky="ew", padx=px(10), pady=px(5, 0))
+        local_box.columnconfigure(0, weight=1)
+        self.local_nav = ttk.Treeview(local_box, style="Nav.Treeview", show="tree", selectmode="browse",
+                                      columns=("count",), height=len(LOCAL_MODES))
+        self.local_nav.column("#0", width=px(100), stretch=True, minwidth=px(60))
+        self.local_nav.column("count", width=px(54), stretch=False, anchor="e")
+        for mode, label in LOCAL_MODES:
+            self.local_nav.insert("", "end", iid=mode, text=tr(label), values=("",))
+        self.local_nav.grid(row=0, column=0, sticky="ew")
+        self.local_nav.bind("<<TreeviewSelect>>", self.navigate_local)
+        theme.hover_rows(self.local_nav, theme.NAV_HOVER)
+        self._section_head(side, 2, "device", tr("设备"), px(12))
+        # The device card: picture, name and a ⋯ menu; a line of state; a thin capacity bar; then 弹出 when an
+        # iPod is open, or 选择设备 / 刷新 while none is.
+        self.device_card = card = tk.Frame(side, bg=theme.SIDE)
+        card.grid(row=3, sticky="new", padx=px(6), pady=px(2, 0))
         card.columnconfigure(1, weight=1)
         self.players = {}
-        self.device_picture = tk.Label(card, bg=theme.SURFACE)
-        self.device_picture.grid(row=0, column=0, rowspan=3, sticky="n", padx=px(11, 0), pady=px(11, 0))
-        self.device_name = tk.Label(card, text=tr("尚未连接"), font=(theme.FONT, 12, "bold"), bg=theme.SURFACE, fg=theme.NAVY,
-                                    wraplength=px(112), anchor="w", justify="left")
-        self.device_name.grid(row=0, column=1, sticky="ew", padx=px(9, 10), pady=px(9, 1))
+        self.device_picture = tk.Label(card, bg=theme.SIDE)
+        self.device_picture.grid(row=0, column=0, rowspan=3, sticky="n", padx=px(10, 0), pady=px(10, 0))
+        self.device_name = tk.Label(card, text=tr("尚未连接"), font=(theme.FONT, 11, "bold"), bg=theme.SIDE,
+                                    fg=theme.NAVY, wraplength=px(96), anchor="w", justify="left")
+        self.device_name.grid(row=0, column=1, sticky="ew", padx=px(9, 0), pady=px(9, 0))
         self.device_name.bind("<Double-1>", lambda _: self.change_device_name())
-        state = tk.Frame(card, bg=theme.SURFACE)
-        state.grid(row=1, column=1, sticky="ew", padx=px(10, 10))
-        self.device_model = tk.Label(card, bg=theme.SURFACE, fg=theme.MUTED, font=(theme.FONT, 8), anchor="w", justify="left")
-        self.device_model.grid(row=2, column=1, sticky="new", padx=px(10, 10), pady=px(2, 0))
-        self.device_badge = tk.Label(state, font=(theme.FONT, 8), padx=px(6), pady=px(1))
+        self.device_more = ttk.Button(card, text="⋯", style="Small.Tool.TButton", command=self.device_menu)
+        self.device_more.grid(row=0, column=2, sticky="ne", padx=px(0, 5), pady=px(6, 0))
+        state = tk.Frame(card, bg=theme.SIDE)
+        state.grid(row=1, column=1, columnspan=2, sticky="ew", padx=px(9, 8), pady=px(2, 0))
+        self.device_model = tk.Label(card, bg=theme.SIDE, fg=theme.MUTED, font=(theme.FONT, 8), anchor="w", justify="left")
+        self.device_model.grid(row=2, column=1, columnspan=2, sticky="new", padx=px(9, 8), pady=px(1, 0))
+        self.device_badge = tk.Label(state, font=(theme.FONT, 8), padx=px(5), pady=0)
         self.device_badge.bind("<Button-1>", lambda _: self.explain_readonly())
-        self.device_info = tk.Label(state, bg=theme.SURFACE, fg=theme.MUTED, font=(theme.FONT, 9))
+        self.device_info = tk.Label(state, bg=theme.SIDE, fg=theme.MUTED, font=(theme.FONT, 8))
         self.device_info.pack(side="left")
-        self.capacity = tk.Frame(card, bg=theme.SURFACE)
-        self.capacity.grid(row=3, columnspan=2, sticky="ew", padx=px(12), pady=px(9, 0))
-        track = tk.Frame(self.capacity, bg=theme.LINE, height=px(4))
-        track.pack(fill="x")
-        self.capacity_fill = tk.Frame(track, bg=theme.BLUE)
-        self.capacity_text = tk.Label(self.capacity, bg=theme.SURFACE, fg=theme.MUTED, font=(theme.FONT, 8))
-        self.capacity_text.pack(anchor="w", pady=px(3, 0))
-        device_actions = tk.Frame(card, bg=theme.SURFACE)
-        device_actions.grid(row=4, columnspan=2, sticky="ew", padx=px(11), pady=px(10, 11))
-        device_actions.columnconfigure(0, weight=1)
-        ttk.Button(device_actions, text=tr("选择设备"), command=self.pick_device).grid(row=0, column=0, sticky="ew", padx=px(0, 5))
-        ttk.Button(device_actions, text=tr("刷新"), command=self.refresh).grid(row=0, column=1)
-        self.eject_button = ttk.Button(device_actions, text=tr("弹出设备"), command=self.eject)
-        self.eject_button.grid(row=1, columnspan=2, sticky="ew", pady=px(5, 0))
-        tk.Label(side, text=tr("资料库"), font=(theme.FONT, 9), bg=theme.SIDE, fg=theme.MUTED).grid(row=2, sticky="w", padx=px(20), pady=px(16, 0))
-        nav_box = tk.Frame(side, bg=theme.SIDE)
-        nav_box.grid(row=3, sticky="nsew", padx=px(10), pady=px(5, 10))
+        self.capacity = tk.Frame(card, bg=theme.SIDE)
+        self.capacity.grid(row=3, columnspan=3, sticky="ew", padx=px(10), pady=px(9, 0))
+        self.capacity_bar = tk.Label(self.capacity, bg=theme.SIDE, bd=0, anchor="w")  # the storage bar, small
+        self.capacity_bar.pack(fill="x")
+        for event in ("<Configure>", "<Map>"):
+            self.capacity.bind(event, lambda _: self._paint_storage(), add="+")
+        device_actions = tk.Frame(card, bg=theme.SIDE)
+        device_actions.grid(row=4, columnspan=3, sticky="ew", padx=px(6, 6), pady=px(4, 6))
+        self.capacity_text = tk.Label(device_actions, bg=theme.SIDE, fg=theme.MUTED, font=(theme.FONT, 8))
+        self.eject_button = ttk.Button(device_actions, text=tr("⏏ 弹出"), style="Small.Tool.TButton", command=self.eject)
+        self.pick_button = ttk.Button(device_actions, text=tr("选择设备…"), style="Small.Tool.TButton",
+                                      command=self.pick_device)
+        self.refresh_button = ttk.Button(device_actions, text=tr("刷新"), style="Small.Tool.TButton", command=self.refresh)
+        self.nav_box = nav_box = tk.Frame(side, bg=theme.SIDE)
+        nav_box.grid(row=4, sticky="nsew", padx=px(10), pady=px(6, 10))
         nav_box.columnconfigure(0, weight=1)
         nav_box.rowconfigure(0, weight=1)
         self.nav = ttk.Treeview(nav_box, style="Nav.Treeview", show="tree", selectmode="browse", columns=("count",))
@@ -339,23 +364,24 @@ class App(RatingMixin):
         theme.hover_rows(self.nav, theme.NAV_HOVER)
         theme.cell_tips(self.nav, px, text=lambda row, _column: self.nav_full.get(row, ""))
         self.new_list = ttk.Button(side, text=tr("＋ 新建播放列表"), command=self.change_playlist)
-        self.new_list.grid(row=4, sticky="ew", padx=px(18), pady=px(0, 4))
+        self.new_list.grid(row=5, sticky="ew", padx=px(18), pady=px(0, 4))
         self.tools_button = ttk.Button(side, text=tr("工具与备份 ▾"), command=self.tools_menu)
-        self.tools_button.grid(row=5, sticky="ew", padx=px(18), pady=px(3, 13))
+        self.tools_button.grid(row=6, sticky="ew", padx=px(18), pady=px(3, 13))
+        self._fold_sections()
         body = tk.Frame(w, bg=theme.SURFACE)
         body.grid(row=0, column=1, sticky="nsew", padx=px(22), pady=px(20, 16))
         body.columnconfigure(0, weight=1)
         body.rowconfigure(2, weight=1)
         head = tk.Frame(body, bg=theme.SURFACE)
         head.grid(row=0, sticky="ew")
-        self.heading = tk.Label(head, font=(theme.FONT, 19, "bold"), bg=theme.SURFACE, fg=theme.NAVY)
+        self.heading = tk.Label(head, font=(theme.DISPLAY, 22, "bold"), bg=theme.SURFACE, fg=theme.NAVY)
         self.heading.pack(side="left")
         self.counter = tk.Label(head, font=(theme.FONT, 10), bg=theme.SURFACE, fg=theme.MUTED)
         self.counter.pack(side="left", padx=px(10), anchor="s", pady=px(4))
         self.find = ttk.Entry(head, textvariable=self.search, width=30, style="Search.TEntry")
         self.find.pack(side="right")
         self.find_hint = theme.Placeholder(self.find, self.search, tr("搜索歌名、歌手、专辑"), px,
-                                           background=theme.FIELD, inset=17)
+                                           background=theme.FIELD, inset=13)
         self.media_tools = tools = tk.Frame(body, bg=theme.SURFACE)
         tools.grid(row=1, sticky="ew", pady=px(14, 9))
         tools.columnconfigure(0, weight=1)
@@ -416,7 +442,7 @@ class App(RatingMixin):
         self.local_panel = LocalLibraryPanel(
             body, px, store=Path(self.settings).with_name(LOCAL_LIBRARY.name) if self.settings else None,
             on_send=self.send_from_local, on_queue=self.add_files, on_status=self.status.set,
-            on_changed=lambda: self.view == "local" and self.render(keep_view=True))
+            on_changed=lambda: self.render(keep_view=True), segments=False, actions_parent=head)
         self.local_panel.grid(row=1, rowspan=2, sticky="nsew")
         self.local_panel.grid_remove()
         self.group_pane = tk.Frame(content, bg=theme.LINE, padx=1, pady=1, width=px(236))
@@ -506,15 +532,23 @@ class App(RatingMixin):
                                             on_failures=self._show_transfer_failures)
         self.transfer_panel.grid(row=4, sticky="ew", pady=px(8, 0))
         self.transfer_panel.grid_remove()
-        foot = tk.Frame(body, bg=theme.SURFACE)
+        self.foot = foot = tk.Frame(body, bg=theme.SURFACE)  # adding to the iPod: shown on the iPod's pages only
         foot.grid(row=5, sticky="ew", pady=px(12, 0))
-        ttk.Button(foot, text=tr("添加歌曲"), command=self.pick_files).pack(side="left")
-        ttk.Button(foot, text=tr("导入文件夹"), command=self.pick_folder).pack(side="left", padx=px(6, 0))
-        ttk.Button(foot, text=tr("导入播放列表"), command=self.pick_playlist_file).pack(side="left", padx=px(6, 0))
-        self.podcast_button = ttk.Button(foot, text=tr("播客与有声书"), command=self.open_podcast_rss)
-        self.podcast_button.pack(side="left", padx=px(6, 0))
+        # The foot of the iPod's pages, as on the device page in iTunes: what can be added, how the iPod is
+        # filled (audio, video, other, free), and the one main action.
+        self.add_button = ttk.Button(foot, text=tr("添加 ▾"), command=self.add_menu)
+        self.add_button.pack(side="left", anchor="n")
         self.send_button = ttk.Button(foot, style="Accent.TButton", command=self.send)
-        self.send_button.pack(side="right")
+        self.send_button.pack(side="right", anchor="n")
+        self.storage = tk.Frame(foot, bg=theme.SURFACE)
+        self.storage.pack(side="left", fill="x", expand=True, padx=px(18, 18), pady=px(4, 0))
+        self.storage_bar = tk.Label(self.storage, bg=theme.SURFACE, bd=0, anchor="w")
+        self.storage_bar.pack(fill="x")
+        self.storage_legend = tk.Frame(self.storage, bg=theme.SURFACE)
+        self.storage_legend.pack(anchor="w", pady=px(5, 0))
+        self.storage_parts = None
+        for event in ("<Configure>", "<Map>"):
+            self.storage.bind(event, lambda _: self._paint_storage(), add="+")
         self.progress = ttk.Progressbar(foot, mode="indeterminate", length=px(180))
         statusbar = tk.Frame(w, bg=theme.BAR)
         statusbar.grid(row=1, columnspan=2, sticky="ew")
@@ -716,7 +750,7 @@ class App(RatingMixin):
         self.send_button.configure(text=tr("传入 iPod  ({chosen})", chosen=chosen) if self.pending else tr("传入 iPod"),
                                    state="normal" if allowed else "disabled")
         self.new_list.configure(state="normal" if writable else "disabled")
-        self.podcast_button.configure(state="normal" if not self.busy and (not self.device or getattr(self.device, "supports_podcasts", True)) else "disabled")
+        self.add_button.configure(state="disabled" if self.busy else "normal")
         self.preview_button.configure(state="normal" if self.pending and not self.busy else "disabled")
         self.queue_new_list.configure(state="normal" if self.pending and not self.busy else "disabled")
         self.target.configure(state="readonly" if not self.busy and len(self.target_keys) > 1 else "disabled")
@@ -994,6 +1028,58 @@ class App(RatingMixin):
             self.search.set("")
             self.render()
 
+    def _section_head(self, side, row, key, text, top):
+        """A sidebar section title that folds its section away when clicked, with a chevron at the right."""
+        head = tk.Frame(side, bg=theme.SIDE)
+        head.grid(row=row, sticky="ew", padx=self.px(10), pady=(top, 0))
+        title = tk.Label(head, text=text, font=(theme.FONT, 9), bg=theme.SIDE, fg=theme.MUTED, anchor="w",
+                         padx=self.px(10), pady=self.px(4))
+        title.pack(side="left", fill="x", expand=True)
+        chevron = tk.Label(head, font=(theme.FONT, 9), bg=theme.SIDE, fg=theme.MUTED, padx=self.px(10))
+        chevron.pack(side="right")
+        parts = (head, title, chevron)
+        def paint(colour):
+            for part in parts:
+                part.configure(bg=colour)
+        for part in parts:  # the same state layer as the rows below it
+            part.bind("<Enter>", lambda _: paint(theme.NAV_HOVER))
+            part.bind("<Leave>", lambda _: paint(theme.SIDE))
+            part.bind("<ButtonPress-1>", lambda _: paint(theme.mix(theme.SIDE, theme.NAVY, theme.PRESS_LAYER)))
+            part.bind("<ButtonRelease-1>", lambda _, k=key: (paint(theme.NAV_HOVER), self.toggle_section(k)))
+        self.section_heads[key] = (title, chevron, text)
+
+    def toggle_section(self, key):
+        self.collapsed ^= {key}
+        self._remember()
+        self._fold_sections()
+
+    def _fold_sections(self):
+        """Show or hide each section's body; a folded 设备 keeps the device's name in its title."""
+        for key, widgets in (("local", (self.local_box,)),
+                             ("device", (self.device_card, self.nav_box, self.new_list))):
+            folded = key in self.collapsed
+            for widget in widgets:
+                widget.grid_remove() if folded else widget.grid()
+            title, chevron, text = self.section_heads[key]
+            chevron.configure(text="▸" if folded else "▾")
+            if key == "device" and folded and self.device:
+                profile = self.device.profile
+                name = self.device.library.snapshot.device_name or (profile.name if profile else "iPod")
+                text = f"{text} · {name}"
+            title.configure(text=text)
+
+    def navigate_local(self, _):
+        chosen = self.local_nav.selection()
+        if not chosen:
+            return
+        mode = chosen[0]
+        if self.view != "local" or mode != self.local_panel.mode or self.local_panel.album is not None:
+            if self.view != "local":
+                self.search.set("")
+            self.view = "local"
+            self.local_panel.set_mode(mode)
+            self.render(keep_view=True)
+
     def set_browse(self, mode):
         if mode != self.browse:
             self.browse, self.group, self.album = mode, None, None
@@ -1013,7 +1099,8 @@ class App(RatingMixin):
                                 "video_fit": self.video_fit, "temp_dir": self.temp_dir,
                                 "language": self.language,
                                 "backup_folder": self.backup_folder, "backup_layout": self.backup_layout,
-                                "confirmed_unverified": sorted(self.confirmed_unverified)}),
+                                "confirmed_unverified": sorted(self.confirmed_unverified),
+                                "collapsed": sorted(self.collapsed)}),
                     encoding="utf8")
             except OSError:
                 pass
@@ -1396,10 +1483,12 @@ class App(RatingMixin):
         snap = dev.library.snapshot if dev else None
         player = dev.profile if dev else None
         self.device_name.configure(text=(snap.device_name or (player.name if player else "iPod classic")) if snap else tr("尚未连接"))
+        if "device" in self.collapsed:
+            self._fold_sections()
         usage = None
         look = (player.finish or None, player.shape) if player else (None, "classic")
         if look not in self.players:
-            self.players[look] = ImageTk.PhotoImage(theme.player_image(self.px(56), *look), master=self.window)
+            self.players[look] = ImageTk.PhotoImage(theme.player_image(self.px(38), *look), master=self.window)
         self.device_picture.configure(image=self.players[look])
         self.device_model.configure(text=describe(player) + (tr("\n尚未真机验证") if player and not player.proven else ""))
         if dev:
@@ -1413,11 +1502,23 @@ class App(RatingMixin):
             self.device_info.configure(text=tr("连接后点「刷新」"))
             self.device_badge.pack_forget()
         if usage and usage.total:
-            self.capacity_fill.place(relwidth=usage.used / usage.total, relheight=1)
-            self.capacity_text.configure(text=tr("已用 {value:.1f} GB，共 {value2:.1f} GB", value=usage.used / 2**30, value2=usage.total / 2**30))
+            self.capacity_text.configure(text=tr("{value:.1f} / {value2:.1f} GB", value=usage.used / 2**30, value2=usage.total / 2**30))
             self.capacity.grid()
         else:
+            self.capacity_text.configure(text="")
             self.capacity.grid_remove()
+        self._show_storage(dev, usage)
+        # Connected: how full it is, and 弹出. Not yet: the two ways to find one.
+        shown = (self.capacity_text, self.eject_button) if dev else (self.pick_button, self.refresh_button)
+        if tuple(w for w in shown if w.winfo_manager()) != shown:
+            for widget in (self.capacity_text, self.eject_button, self.pick_button, self.refresh_button):
+                widget.pack_forget()
+            if dev:
+                self.capacity_text.pack(side="left", padx=self.px(4, 0))
+                self.eject_button.pack(side="right")
+            else:
+                self.pick_button.pack(side="left")
+                self.refresh_button.pack(side="left", padx=self.px(2, 0))
         all_tracks = snap.tracks if snap else ()
         music_tracks = tuple(t for t in all_tracks if not is_podcast(t) and not is_audiobook(t) and not is_video(t))
         audiobook_tracks = tuple(t for t in all_tracks if is_audiobook(t))
@@ -1453,10 +1554,9 @@ class App(RatingMixin):
         qkind = _media_batch_kind(self.pending.values())
         queue_nav_label = tr("待传列表") if qkind != "music" else tr("待传歌曲")
         fixed_items.append(("queue", queue_nav_label, len(self.pending) or ""))
-        fixed_items.append(("local", tr("本机音乐库"), len(self.local_panel.library.tracks) or ""))
         self._playlist_offset = len(fixed_items)
         self.keys = [k for k, _, _ in fixed_items] + [p.playlist_id for p in lists]
-        if not keep_view and self.view not in self.keys and (snap or not self.busy):
+        if not keep_view and self.view not in self.keys and self.view != "local" and (snap or not self.busy):
             self.view = "library"
         # Rebuilding the sidebar and the table columns is slow in Tk, so both are left alone until they change.
         sidebar = (tuple((k, lbl, cnt) for k, lbl, cnt in fixed_items),
@@ -1486,6 +1586,12 @@ class App(RatingMixin):
         chosen = (str(self.keys.index(self.view)),) if self.view in self.keys else ()
         if self.nav.selection() != chosen:
             self.nav.selection_set(chosen)
+        for mode, count in self.local_panel.counts().items():
+            if self.local_nav.set(mode, "count") != str(count):
+                self.local_nav.set(mode, "count", count)
+        chosen = (self.local_panel.mode,) if self.view == "local" else ()
+        if self.local_nav.selection() != chosen:
+            self.local_nav.selection_set(chosen)
         queue_view = self.view == "queue"
         audiobook_view = self.view == "audiobooks"
         podcast_view = self.view == "podcasts"
@@ -1496,9 +1602,12 @@ class App(RatingMixin):
             self.media_tools.grid_remove()
             self.media_content.grid_remove()
             self.photo_panel.grid_remove()
+            self.foot.grid_remove()
+            if not self.local_panel.action_bar.winfo_manager():
+                self.local_panel.action_bar.pack(side="right", padx=self.px(0, 10))
             shown = self.local_panel.winfo_ismapped()
             self.local_panel.grid()
-            self.heading.configure(text=tr("本机音乐库"))
+            self.heading.configure(text=tr(dict(LOCAL_MODES)[self.local_panel.mode]))
             self.counter.configure(text=self.local_panel.counter())
             self.rows = {}
             if not shown:
@@ -1509,6 +1618,8 @@ class App(RatingMixin):
             self._buttons()
             return
         self.local_panel.grid_remove()
+        self.local_panel.action_bar.pack_forget()
+        self.foot.grid()
         if photo_view:
             self.media_tools.grid_remove()
             self.media_content.grid_remove()
@@ -1716,9 +1827,9 @@ class App(RatingMixin):
         missing = tuple(p for p in paths if not Path(p).is_file())
         if name is None:
             if present:
-                self.add_files(list(dict.fromkeys(present)))
+                self.send_direct(list(dict.fromkeys(present)))
             return
-        self.send_local_playlist(name, present, missing=missing)
+        self.send_local_playlist(name, present, missing=missing, direct=True)
 
     def import_playlist_file(self, path):
         """Read an M3U / M3U8 / PLS file and open its songs in the import preview as one new playlist."""
@@ -1729,8 +1840,9 @@ class App(RatingMixin):
             return
         self.send_local_playlist(playlist.name, playlist.entries, missing=playlist.missing)
 
-    def send_local_playlist(self, name, entries, *, missing=()):
-        """Open entries (local files, in order) in the import preview, headed for a new iPod playlist."""
+    def send_local_playlist(self, name, entries, *, missing=(), direct=False):
+        """Send entries (local files, in order) to a new iPod playlist: through the import preview, or with
+        direct straight away (from the music library, whose files are already tagged)."""
         entries = tuple(Path(e) for e in entries)
         if missing:
             shown = "\n".join(f"· {m}" for m in missing[:8])
@@ -1749,7 +1861,43 @@ class App(RatingMixin):
         taken = [p.name or "" for p in self.device.library.snapshot.playlists] if self.device else []
         taken += [t.name for t in (self.queue_target,) if isinstance(t, NewPlaylist)]
         target = NewPlaylist(unique_playlist_name(name, taken))
-        self.add_files(list(dict.fromkeys(entries)), target=target, order=entries)
+        send = self.send_direct if direct else self.add_files
+        send(list(dict.fromkeys(entries)), target=target, order=entries)
+
+    def send_direct(self, paths, *, target=None, order=None):
+        """传入 iPod from the music library: read the files and send them, without the import preview (their
+        tags are already right; 加入待传 is the way to check them first). The transfer panel follows it from the
+        first file read; whatever is left over (cancelled, failed) stays in 待传, as with any send."""
+        dev = self.device
+        if self.busy or _disabled(self.window) or not paths:
+            return
+        if not dev or not dev.writable:  # nothing to send to yet: queue them for when an iPod is connected
+            self.add_files(paths, target=target, order=order)
+            return
+        if isinstance(target, NewPlaylist) and order:
+            self.playlist_orders[target.name.strip().casefold()] = tuple(order)
+        known, cancel = dict(self.pending), Event()
+        self._transfer_cancel = cancel
+
+        def read(report):
+            return scan_inputs(paths, known, report, cancel.is_set, default_kind="music", allow_video=False)
+
+        def done(result):
+            songs, errors = result
+            batch = {s.key: fit_audio(s, allow_alac=dev.supports_alac, lossless_mode=self.lossless_mode,
+                                      apply_default=s.key not in known)
+                     for s in songs if not s.is_video}
+            if cancel.is_set() or not batch:
+                text = (tr("已取消，设备没有改动。") if cancel.is_set()
+                        else tr("没有读到可以传入的音乐文件。") + ("\n" + "\n".join(errors[:3]) if errors else ""))
+                self.status.set(text.splitlines()[0])
+                self.transfer_panel.finish(tr("已取消") if cancel.is_set() else tr("未能传入"), text, ok=False)
+                return
+            if errors:
+                diagnostics.log.warning("读取时跳过 %d 个文件：%s", len(errors), errors[:5])
+            self._finish_preview((), (batch, target, True), stay=True)
+
+        self._work(tr("正在读取 {n} 个文件…", n=len(paths)), read, done, panel_title=tr("正在传入 iPod"))
 
     def pick_folder(self):
         if not self.busy:
@@ -2015,7 +2163,7 @@ class App(RatingMixin):
         keep = [s.preconverted.path for s in self.pending.values() if getattr(s, "preconverted", None) is not None]
         cleanup_video_cache(keep)
 
-    def _finish_preview(self, initial, result):
+    def _finish_preview(self, initial, result, *, stay=False):
         system.WINDOWS and self.window.attributes("-disabled", False)
         if result is None:
             self._prune_video_cache()
@@ -2031,9 +2179,10 @@ class App(RatingMixin):
             self.queue_target = target
         elif not self.pending:
             self.queue_target = None
-        self.view = "queue"
-        self.search.set("")
-        self.render()
+        if not stay:  # a send from the music library keeps its page; the panel follows the transfer
+            self.view = "queue"
+            self.search.set("")
+        self.render(keep_view=stay)
         if direct:
             self.send(batch, previous_target=previous_target)
         else:
@@ -2137,6 +2286,8 @@ class App(RatingMixin):
             def on_resolved(result):
                 if result is None:
                     self.status.set(tr("已取消本次传输。"))
+                    if self.transfer_panel.running:  # opened by a send from the music library
+                        self.transfer_panel.finish(tr("已取消"), tr("设备没有改动。"), ok=False)
                     return
                 decisions, remember = result
                 if remember in DUPLICATE_MODES:
@@ -2176,6 +2327,7 @@ class App(RatingMixin):
         noun = _noun(bkind)
 
         cancel = self._transfer_cancel = Event()
+        stay = self.view == "local"  # sent from the music library: stay there when it is done
 
         def done(result):
             if result is None:  # cancelled before the commit: nothing changed, the queue stays as it was
@@ -2245,6 +2397,9 @@ class App(RatingMixin):
                 if new_name is not None:
                     saved = next((p.playlist_id for p in self.device.library.snapshot.playlists if p.name == new_name), None)
                 self.queue_target = previous_target if self.pending and previous_target != target else saved
+                if stay and self.view == "local":
+                    self.render(keep_view=True)
+                    return
                 default_view = {"video": "videos", "podcast": "podcasts", "audiobook": "audiobooks"}.get(bkind, "library")
                 self.view = saved if saved is not None else default_view
                 self.render()
@@ -3013,6 +3168,81 @@ class App(RatingMixin):
         if x is None:
             x, y = self.actions.winfo_rootx(), self.actions.winfo_rooty() + self.actions.winfo_height()
         menu.tk_popup(x, y)
+
+    def add_menu(self):
+        """添加 ▾ on the iPod's pages: the ways to put things in the queue."""
+        menu = tk.Menu(self.window, tearoff=False)
+        menu.add_command(label=tr("添加歌曲…"), accelerator=f"{'⌘' if system.MAC else 'Ctrl+'}O", command=self.pick_files)
+        menu.add_command(label=tr("导入文件夹…"), command=self.pick_folder)
+        menu.add_command(label=tr("导入播放列表…"), command=self.pick_playlist_file)
+        menu.add_separator()
+        podcasts = not self.device or getattr(self.device, "supports_podcasts", True)
+        menu.add_command(label=tr("播客与有声书…"), command=self.open_podcast_rss,
+                         state="normal" if podcasts else "disabled")
+        button = self.add_button
+        menu.tk_popup(button.winfo_rootx(), button.winfo_rooty() - menu.winfo_reqheight())
+
+    def _paint_storage(self):
+        """Draw the storage bar at the width it has, from self.storage_parts: large at the foot of the iPod's
+        pages, small under the device in the sidebar."""
+        if not self.storage_parts:
+            return
+        parts, _ = self.storage_parts
+        drawn = self.__dict__.setdefault("_storage_drawn", {})
+        for name, box, label, height, background in (
+                ("foot", self.storage, self.storage_bar, self.px(10), theme.SURFACE),
+                ("side", self.capacity, self.capacity_bar, self.px(5), theme.SIDE)):
+            if not box.winfo_manager() or box.winfo_width() <= 1:  # not placed, or not laid out yet
+                continue
+            key = (box.winfo_width(), parts, theme.CURRENT)
+            if drawn.get(name, (None,))[0] == key:
+                continue
+            picture = ImageTk.PhotoImage(theme.storage_bar(key[0], height, parts, background), master=self.window)
+            drawn[name] = (key, picture)
+            label.configure(image=picture)
+
+    def _show_storage(self, dev, usage):
+        """Work out the parts of the storage bar and its legend for the device on screen."""
+        if not dev:
+            self.storage_parts = None
+            self.storage.pack_forget() if self.storage.winfo_manager() else None
+            return
+        tracks = dev.library.snapshot.tracks
+        video = sum(t.size_bytes for t in tracks if is_video(t))
+        audio = sum(t.size_bytes for t in tracks if not is_video(t))
+        used = usage.used if usage else audio + video
+        total = usage.total if usage else max(used, 1)
+        other = max(0, used - audio - video)
+        rows = [(tr("音频"), audio, theme.AUDIO), (tr("视频"), video, theme.VIDEO), (tr("其他"), other, theme.OTHER)]
+        parts = tuple((size / total, colour) for _, size, colour in rows if size)
+        legend = [(name, size, colour) for name, size, colour in rows if size or name == tr("音频")]
+        if usage:
+            legend.append((tr("可用"), usage.free, theme.LINE))
+        if (parts, tuple(legend)) != self.storage_parts:
+            self.storage_parts = (parts, tuple(legend))
+            for child in self.storage_legend.winfo_children():
+                child.destroy()
+            for name, size, colour in legend:
+                tk.Label(self.storage_legend, text="●", fg=colour, bg=theme.SURFACE, font=(theme.FONT, 9)).pack(side="left")
+                tk.Label(self.storage_legend, text=f"{name} {theme.size_text(size)}", fg=theme.MUTED, bg=theme.SURFACE,
+                         font=(theme.FONT, 9)).pack(side="left", padx=self.px(2, 14))
+        if not self.storage.winfo_manager():
+            self.storage.pack(side="left", fill="x", expand=True, padx=self.px(18, 18), pady=self.px(4, 0))
+        self._paint_storage()
+
+    def device_menu(self):
+        """The ⋯ beside the device's name: the device's own commands, the rest stays under 工具与备份."""
+        menu = tk.Menu(self.window, tearoff=False)
+        dev = self.device
+        menu.add_command(label=tr("刷新"), accelerator="F5", command=self.refresh,
+                         state="disabled" if self.busy else "normal")
+        menu.add_command(label=tr("选择设备…"), command=self.pick_device, state="disabled" if self.busy else "normal")
+        menu.add_command(label=tr("修改设备名称"), accelerator="F2", command=self.change_device_name,
+                         state="normal" if dev and dev.writable and not self.busy else "disabled")
+        menu.add_separator()
+        menu.add_command(label=tr("弹出设备"), command=self.eject, state=str(self.eject_button["state"]))
+        button = self.device_more
+        menu.tk_popup(button.winfo_rootx(), button.winfo_rooty() + button.winfo_height())
 
     def tools_menu(self):
         menu = tk.Menu(self.window, tearoff=False)

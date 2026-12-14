@@ -308,6 +308,56 @@ class WindowsUITests(unittest.TestCase):
             self.assertEqual((ui.view, ui.queue_target, ui.target.get()), (created.playlist_id, created.playlist_id, "出门听"))
             self.assertFalse(ui.pending)
 
+    def test_send_from_the_music_library_goes_straight_to_the_ipod_in_order(self):
+        with TemporaryDirectory() as tmp:
+            site = Path(tmp).resolve()
+            device = mock_device(site / "IPC3")
+            window = self.make_window()
+            ui = app.App(window)
+            window.geometry("1000x640+28000+28000")
+            window.update()
+            first, second = FIXTURES / "aac.m4a", FIXTURES / "tone.mp3"
+            playlist = lambda: next((p for p in ui.device.library.snapshot.playlists if p.name == "通勤"), None)
+
+            def settle(until=lambda: True):
+                deadline = time.monotonic() + 30
+                while (ui.busy or not until()) and time.monotonic() < deadline:
+                    window.update()
+                    time.sleep(.01)
+                self.assertFalse(ui.busy)
+            with patch.object(app, "BACKUPS", site / "backup"), patch.object(app.messagebox, "showerror") as error, \
+                    patch.object(app, "ImportDialog") as preview:
+                ui.load(device.root)
+                settle()
+                ui.view = "local"
+                ui.render(keep_view=True)
+                ui.send_from_local("通勤", [second, first])
+                settle(lambda: playlist() is not None)
+                preview.assert_not_called()  # no import preview on the way
+                error.assert_not_called()
+                by_id = {t.track_id: t.title for t in ui.device.library.snapshot.tracks}
+                titles = {t.track_id: t for t in ui.device.library.snapshot.tracks}
+                self.assertEqual(len(playlist().track_ids), 2)
+                self.assertEqual([titles[i].metadata.location.rsplit(".", 1)[-1].lower() for i in playlist().track_ids],
+                                 ["mp3", "m4a"], by_id)  # the library's order, not the file scan's
+                self.assertEqual(ui.pending, {})
+                self.assertEqual(ui.view, "local")  # still on the library page
+
+                # Loose songs go straight in too; what is already there meets the duplicate question as usual,
+                # and cancelling it closes the panel the send opened.
+                with patch.object(app, "DuplicateResolutionDialog") as duplicates:
+                    ui.send_from_local(None, [first])
+                    settle(lambda: duplicates.called)
+                    self.assertTrue(ui.transfer_panel.running)
+                    duplicates.call_args.kwargs["on_close"](None)
+                self.assertFalse(ui.transfer_panel.running)
+                ui.duplicate_mode = "skip"
+                ui.send_from_local(None, [first])
+                settle(lambda: not ui.transfer_panel.running)
+                preview.assert_not_called()
+                self.assertEqual(len(ui.device.library.snapshot.tracks), 2)
+                self.assertEqual(ui.view, "local")
+
     def test_queue_ticks_choose_what_is_sent_and_unticked_items_stay_queued(self):
         with TemporaryDirectory() as tmp:
             site = Path(tmp).resolve()

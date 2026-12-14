@@ -14,28 +14,31 @@ from tkinter import ttk
 from PIL import Image, ImageColor, ImageDraw, ImageTk
 
 FONT = "PingFang SC" if sys.platform == "darwin" else "Microsoft YaHei UI"
+# Page titles and album names: a humanist sans with some character for Latin text (Chinese falls back to FONT).
+DISPLAY = "Avenir Next" if sys.platform == "darwin" else "Segoe UI Semibold" if sys.platform == "win32" else FONT
 THEMES = {"light": "浅色", "dark": "深色"}
-# Material 3 tonal palettes around a deep teal, after the Fushi app: a quiet blue-grey page, white rail,
-# tonal containers for what is chosen, and pill-shaped buttons.
+# "Click Wheel": the colours of the player itself. A silver sidebar like the anodised back, paper-white pages,
+# graphite text, and the blue bar the iPod's own menus use for the chosen row: one blue, kept for what is
+# chosen and for the one main action. Dark is the black iPod classic.
 PALETTES = {
     "light": dict(
-        NAVY="#171d21", BLUE="#0f6681", MUTED="#56646c", LINE="#d9e2e8", SIDE="#ffffff", SURFACE="#f1f5f9",
-        BAR="#e8eef2", STRIPE="#eaf0f4", HOVER="#e0eaf0", FIELD_LINE="#bfc8ce", FAINT="#8a979e", HOVER_LINE="#7fb2c7",
-        NAV_HOVER="#edf3f7", SELECTED="#cfe6f2", SELECTED_TEXT="#0b4d63", PRESSED="#bcdbe9", ACCENT_TEXT="#ffffff",
-        ACCENT_HOVER="#1f7a98", ACCENT_PRESSED="#0a536a", OFF_FILL="#dfe5e9", OFF_TEXT="#8a979e", THUMB="#c3cdd3",
-        THUMB_HOVER="#a4b1b9", THUMB_PRESSED="#8796a0", OK_FILL="#d6efdf", OK_TEXT="#1c6638", WARN_FILL="#fbefd3",
-        WARN_TEXT="#7d5200", FLOW="#e6edf2", FLOW_TITLE="#171d21", FLOW_DETAIL="#56646c", FLOW_MIRROR=0.42,
-        FLOW_SHADE=0.16, ALERT="#ba1a1a", FIELD="#e1e7eb", CARD="#ffffff", TONAL="#dce7ed", TONAL_TEXT="#16323e",
-        OUTLINE="#c4ced4"),
+        NAVY="#23272c", BLUE="#2f6fd8", MUTED="#6b737c", LINE="#d7dbe0", SIDE="#e4e7ea", SURFACE="#fbfbfc",
+        BAR="#eef0f2", STRIPE="#f3f4f6", HOVER="#eceef0", FIELD_LINE="#c3c9cf", FAINT="#9aa1a9", HOVER_LINE="#9aa1a9",
+        NAV_HOVER="#d9dde1", SELECTED="#2f6fd8", SELECTED_TEXT="#ffffff", PRESSED="#285fbb", ACCENT_TEXT="#ffffff",
+        ACCENT_HOVER="#2a64c4", ACCENT_PRESSED="#2559ad", OFF_FILL="#e7e9ec", OFF_TEXT="#9aa1a9", THUMB="#c5cad0",
+        THUMB_HOVER="#a9b0b8", THUMB_PRESSED="#8f97a0", OK_FILL="#dcefe2", OK_TEXT="#1f6a3b", WARN_FILL="#f8edd2",
+        WARN_TEXT="#7a5300", FLOW="#eceef1", FLOW_TITLE="#23272c", FLOW_DETAIL="#6b737c", FLOW_MIRROR=0.42,
+        FLOW_SHADE=0.16, ALERT="#c62828", FIELD="#ffffff", CARD="#ffffff", TONAL="#ffffff", TONAL_TEXT="#23272c",
+        OUTLINE="#c9ced4", AUDIO="#3f7fe0", VIDEO="#9a5bd3", OTHER="#e5ad32"),
     "dark": dict(
-        NAVY="#dee3e6", BLUE="#8ad0ee", MUTED="#a6b3ba", LINE="#283136", SIDE="#0d1214", SURFACE="#161b1e",
-        BAR="#11161a", STRIPE="#1b2226", HOVER="#222b30", FIELD_LINE="#3e494f", FAINT="#6f7c83", HOVER_LINE="#5e9db8",
-        NAV_HOVER="#182024", SELECTED="#354a53", SELECTED_TEXT="#d2ecf8", PRESSED="#40575f", ACCENT_TEXT="#003546",
-        ACCENT_HOVER="#a6def4", ACCENT_PRESSED="#6dbcdc", OFF_FILL="#232b30", OFF_TEXT="#6f7c83", THUMB="#3a454b",
-        THUMB_HOVER="#4f5c63", THUMB_PRESSED="#66747c", OK_FILL="#1c3a29", OK_TEXT="#86d8a5", WARN_FILL="#3f3219",
-        WARN_TEXT="#e8c27c", FLOW="#0d1214", FLOW_TITLE="#ffffff", FLOW_DETAIL="#a6b3ba", FLOW_MIRROR=0.5,
-        FLOW_SHADE=0.22, ALERT="#ffb4ab", FIELD="#232a2e", CARD="#1d2428", TONAL="#28343a", TONAL_TEXT="#d3e5ee",
-        OUTLINE="#3c474d"),
+        NAVY="#eceef0", BLUE="#4a8bea", MUTED="#9aa1aa", LINE="#36393e", SIDE="#1d1e20", SURFACE="#26272a",
+        BAR="#1a1b1d", STRIPE="#2b2c30", HOVER="#303135", FIELD_LINE="#4a4d52", FAINT="#6f757d", HOVER_LINE="#6f757d",
+        NAV_HOVER="#2a2b2e", SELECTED="#3b7be0", SELECTED_TEXT="#ffffff", PRESSED="#3470cf", ACCENT_TEXT="#ffffff",
+        ACCENT_HOVER="#5592ec", ACCENT_PRESSED="#3f80e0", OFF_FILL="#2e2f33", OFF_TEXT="#6f757d", THUMB="#45484d",
+        THUMB_HOVER="#575a60", THUMB_PRESSED="#6a6e74", OK_FILL="#1d3a28", OK_TEXT="#8fd8a8", WARN_FILL="#3d321a",
+        WARN_TEXT="#e8c27c", FLOW="#1d1e20", FLOW_TITLE="#ffffff", FLOW_DETAIL="#9aa1aa", FLOW_MIRROR=0.5,
+        FLOW_SHADE=0.22, ALERT="#ff8a80", FIELD="#1f2023", CARD="#2e2f33", TONAL="#34363a", TONAL_TEXT="#eceef0",
+        OUTLINE="#45484d", AUDIO="#4f8ff0", VIDEO="#ad72e3", OTHER="#e9b544"),
 }
 CURRENT = "light"
 ICON = None  # path of the .ico file, set by the application
@@ -44,7 +47,7 @@ ICON = None  # path of the .ico file, set by the application
 NAVY = BLUE = MUTED = LINE = SIDE = SURFACE = BAR = STRIPE = HOVER = FIELD_LINE = FAINT = HOVER_LINE = ""
 NAV_HOVER = SELECTED = SELECTED_TEXT = PRESSED = ACCENT_TEXT = ACCENT_HOVER = ACCENT_PRESSED = OFF_FILL = ""
 OFF_TEXT = THUMB = THUMB_HOVER = THUMB_PRESSED = OK_FILL = OK_TEXT = WARN_FILL = WARN_TEXT = ALERT = ""
-FLOW = FLOW_TITLE = FLOW_DETAIL = FIELD = CARD = TONAL = TONAL_TEXT = OUTLINE = ""
+FLOW = FLOW_TITLE = FLOW_DETAIL = FIELD = CARD = TONAL = TONAL_TEXT = OUTLINE = AUDIO = VIDEO = OTHER = ""
 FLOW_MIRROR = FLOW_SHADE = 0.0
 
 
@@ -54,8 +57,7 @@ def use(name):
     CURRENT = name if name in PALETTES else "light"
     globals().update(PALETTES[CURRENT])
     # Rows answer the pointer with the same state layer as buttons (see HOVER_LAYER).
-    globals().update(HOVER=mix(SURFACE, NAVY, HOVER_LAYER), NAV_HOVER=mix(SIDE, NAVY, HOVER_LAYER),
-                     PRESSED=mix(SELECTED, SELECTED_TEXT, PRESS_LAYER))
+    globals().update(HOVER=mix(SURFACE, NAVY, HOVER_LAYER * 0.6), NAV_HOVER=mix(SIDE, NAVY, HOVER_LAYER * 0.8))
 
 
 PLAYERS = {  # body top, body bottom, edge, screen, wheel, wheel edge, centre button
@@ -295,13 +297,13 @@ def title_bar(window):
         pass
 
 
-# How controls answer the pointer, one rule for all of them (Material 3, as in Fushi):
+# How controls answer the pointer, one rule for all of them:
 # - The pointer stays an arrow. A control shows it can be used by how it looks, not by a hand cursor.
 # - Hovering lays the control's own label colour over its fill at 8 %, pressing at 12 %. Outlines and
 #   text never change colour on hover, and nothing grows a ring.
 # - Disabled controls fade: the label to 38 % and a filled control's container to 12 % of the text colour.
-# - Four kinds of button, by weight: Filled (Accent) for the one main action of a view, Tonal (the default
-#   TButton) for everything else, Text (Tool) for quiet actions in a row, and Chips for picking a view.
+# - Kinds of button, by weight: Accent (a blue key) for the one main action of a view, the key cap (TButton)
+#   for everything else, and text buttons (Tool) in blue for quiet actions in a row.
 HOVER_LAYER, PRESS_LAYER = 0.08, 0.12
 
 
@@ -323,12 +325,13 @@ use(CURRENT)
 # so the corners are mixed with the colour of whatever the button sits on: every style exists once per
 # background, made the first time a button appears on it (see _fit_button).
 BUTTON_KINDS = {  # style: (corner, bold, padding)
-    "TButton": ("pill", False, (16, 6)),
-    "Tool.TButton": ("pill", False, (12, 6)),
-    "Picked.Tool.TButton": ("pill", False, (12, 6)),
-    "Accent.TButton": ("pill", True, (20, 7)),
-    "Chip.TButton": ("chip", False, (14, 6)),
-    "ChipOn.TButton": ("chip", False, (14, 6)),
+    "TButton": ("key", False, (13, 5)),
+    "Tool.TButton": ("key", False, (9, 5)),
+    "Small.Tool.TButton": ("key", False, (6, 2)),
+    "Picked.Tool.TButton": ("key", False, (9, 5)),
+    "Accent.TButton": ("key", True, (16, 5)),
+    "Chip.TButton": ("key", False, (11, 4)),
+    "ChipOn.TButton": ("key", False, (11, 4)),
 }
 
 
@@ -338,13 +341,13 @@ def _button_look(kind, background):
         fill, label, edge = BLUE, ACCENT_TEXT, None
     elif kind in ("Picked.Tool.TButton", "ChipOn.TButton"):
         fill, label, edge = SELECTED, SELECTED_TEXT, None
-    elif kind == "Tool.TButton":
-        fill, label, edge = background, NAVY, None
+    elif kind in ("Tool.TButton", "Small.Tool.TButton"):  # text buttons: blue words, no key cap
+        fill, label, edge = background, BLUE, None
     elif kind == "Chip.TButton":
         fill, label, edge = background, NAVY, OUTLINE
-    else:
-        fill, label, edge = TONAL, TONAL_TEXT, None
-    layers = state_layers(fill, label)
+    else:  # a key cap: white (or raised grey in dark) with a hairline edge
+        fill, label, edge = TONAL, TONAL_TEXT, OUTLINE
+    layers = state_layers(fill, NAVY if label == BLUE and fill == background else label)
     fills = {state: (colour, edge or colour) for state, colour in layers.items()}
     quiet = fill == background  # text and chip buttons keep no container when disabled
     off_fill = background if quiet else mix(background, NAVY, 0.06)
@@ -354,7 +357,7 @@ def _button_look(kind, background):
 
 def _button_art(px, corner, fill, edge, background):
     # A nine-slice picture: round corners of radius, and a plain middle that Tk stretches to the button's size.
-    radius = px(15) if corner == "pill" else px(8)
+    radius = px(15) if corner == "pill" else px(6) if corner == "key" else px(8)
     border, middle, fine = radius + 1, 8, 4
     side = border * 2 + middle
     image = Image.new("RGB", (side * fine, side * fine), background)
@@ -422,10 +425,10 @@ def _fit_button(event):
 
 
 def _search_field(root, style, px):
-    """A filled, round search field that shows a teal ring while typing (Search.TEntry)."""
+    """The search field (Search.TEntry): a white rounded box with a hairline edge that turns blue while typing."""
     pictures = root.__dict__.setdefault("button_pictures", {})
-    plain, border = _button_art(px, "pill", FIELD, FIELD, SURFACE)
-    focused, _ = _button_art(px, "pill", FIELD, BLUE, SURFACE)
+    plain, border = _button_art(px, "key", FIELD, OUTLINE, SURFACE)
+    focused, _ = _button_art(px, "key", FIELD, BLUE, SURFACE)
     if "Search.field" in pictures:
         pictures["Search.field"][""].paste(plain)
         pictures["Search.field"]["focus"].paste(focused)
@@ -436,7 +439,7 @@ def _search_field(root, style, px):
                              padding=px(2), sticky="nsew")
     style.layout("Search.TEntry", [("Search.field", {"sticky": "nsew", "children": [("Entry.padding", {
         "sticky": "nsew", "children": [("Entry.textarea", {"sticky": "nsew"})]})]})])
-    style.configure("Search.TEntry", padding=px(14, 6), fieldbackground=FIELD, background=SURFACE, foreground=NAVY,
+    style.configure("Search.TEntry", padding=px(10, 5), fieldbackground=FIELD, background=SURFACE, foreground=NAVY,
                     insertcolor=NAVY, selectbackground=BLUE, selectforeground=ACCENT_TEXT)
 
 
@@ -537,16 +540,48 @@ def apply(root, px):
         ("Treeitem.text", {"sticky": "we"})]})])
     style.configure("Nav.Treeview", background=SIDE, fieldbackground=SIDE, rowheight=px(34))
     style.configure("Nav.Treeview.Item", padding=px(9, 0))
+    # The same list on a page (paper) rather than on the sidebar (silver).
+    style.layout("Pane.Treeview", [("Treeview.treearea", {"sticky": "nswe"})])
+    style.layout("Pane.Treeview.Item", style.layout("Nav.Treeview.Item"))
+    style.configure("Pane.Treeview", background=SURFACE, fieldbackground=SURFACE, rowheight=px(34))
+    style.configure("Pane.Treeview.Item", padding=px(9, 0))
     style.layout("Group.Treeview", [("Treeview.treearea", {"sticky": "nswe"})])
     style.layout("Group.Treeview.Item", [("Treeitem.padding", {"sticky": "nswe", "children": [
         ("Treeitem.image", {"side": "left", "sticky": ""}), ("Treeitem.text", {"sticky": "we"})]})])
     style.configure("Group.Treeview", background=SURFACE, fieldbackground=SURFACE, rowheight=px(52))
     style.configure("Group.Treeview.Item", padding=px(7, 0))
-    style.configure("TProgressbar", troughcolor=SELECTED, background=BLUE, bordercolor=SELECTED, lightcolor=BLUE,
+    style.configure("TProgressbar", troughcolor=LINE, background=BLUE, bordercolor=LINE, lightcolor=BLUE,
                     darkcolor=BLUE, thickness=px(4))
     style.configure("TSeparator", background=LINE, lightcolor=LINE, darkcolor=LINE, bordercolor=LINE)
     _flat_scales(root, style, px)
     return style
+
+
+def storage_bar(width, height, parts, background):
+    """The iTunes-style storage bar: (fraction, colour) parts from the left, the rest free (LINE), round ends."""
+    fine = 4
+    w, h = max(1, width) * fine, max(1, height) * fine
+    image = Image.new("RGB", (w, h), LINE)
+    pen = ImageDraw.Draw(image)
+    x = 0.0
+    for fraction, colour in parts:
+        step = max(0.0, fraction) * w
+        if step >= 1:
+            pen.rectangle((round(x), 0, round(x + step) - 1, h), fill=colour)
+            if x > 0:  # a hairline between parts, as on the device page in iTunes
+                pen.rectangle((round(x), 0, round(x) + fine - 1, h), fill=background)
+        x += step
+    mask = Image.new("L", (w, h), 0)
+    ImageDraw.Draw(mask).rounded_rectangle((0, 0, w - 1, h - 1), radius=h // 2, fill=255)
+    out = Image.new("RGB", (w, h), background)
+    out.paste(image, mask=mask)
+    return out.resize((max(1, width), max(1, height)), Image.Resampling.LANCZOS)
+
+
+def size_text(size):
+    """A size in the GB / MB a person reads on a disk."""
+    size = max(0, int(size or 0))
+    return f"{size / 2**30:.1f} GB" if size >= 2**30 else f"{size / 2**20:.0f} MB" if size >= 2**20 else "0 MB"
 
 
 def link(label, hover=None):

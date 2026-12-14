@@ -76,6 +76,18 @@ def _paths_hint_kind(paths, default_kind="music"):
     return "music"
 
 
+def fit_audio(song, *, allow_alac, lossless_mode, apply_default=True):
+    """The audio format a song is sent in: no ALAC for an iPod that cannot play it, and the lossless preset."""
+    if not allow_alac:
+        choices = tuple(c for c in song.choices
+                        if supported_audio_mode(c, False, copy_requires_alac=song.copy_requires_alac) == c) or ("aac",)
+        mode = song.mode if song.mode in choices else choices[0]
+        return replace(song, mode=mode, choices=choices) if (mode, choices) != (song.mode, song.choices) else song
+    if apply_default and lossless_mode == "cd" and "alac-cd" in song.choices and song.mode != "aac":
+        return replace(song, mode="alac-cd")
+    return song
+
+
 def playlist_targets(snapshot, selected=None):
     options = [(None, tr("仅传入曲库"))]
     if snapshot:
@@ -576,16 +588,8 @@ class ImportDialog(tk.Toplevel):
                 updated = replace(updated, subtitle_font=self.subtitle_font, subtitle_size=self.subtitle_size,
                                   video_framing=framing, mode=mode, choices=choices)
             return updated
-        if not self.allow_alac:
-            choices = tuple(c for c in updated.choices
-                            if supported_audio_mode(c, False, copy_requires_alac=updated.copy_requires_alac) == c) or ("aac",)
-            mode = updated.mode if updated.mode in choices else choices[0]
-            if (mode, choices) != (updated.mode, updated.choices):
-                updated = replace(updated, mode=mode, choices=choices)
-            return updated
-        if apply_default and self.lossless_mode == "cd" and "alac-cd" in updated.choices and updated.mode != "aac":
-            return replace(updated, mode="alac-cd")
-        return updated
+        return fit_audio(updated, allow_alac=self.allow_alac, lossless_mode=self.lossless_mode,
+                         apply_default=apply_default)
 
     def _poll(self):
         self.timer = None
