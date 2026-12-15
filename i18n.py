@@ -13,6 +13,8 @@ Log lines stay Chinese: they are read by the developer, not shown in the interfa
 
 import os
 
+import branding
+
 LANGUAGES = {"auto": "跟随系统", "zh": "简体中文", "en": "English"}
 DEFAULT_LANGUAGE = "auto"
 
@@ -59,13 +61,19 @@ def _count(values):
     return numbers[0] if len(numbers) == 1 else None
 
 
+def _branded(text):
+    """Interface text names this program, not the one it was made from. Messages written in the core modules
+    (transfer.py, library.py), which are kept as they are, say "ClassicDrop"; so does the English catalogue."""
+    return text.replace(branding.UPSTREAM_NAME, branding.APP_NAME) if branding.UPSTREAM_NAME in text else text
+
+
 def tr(text, /, **values):
     if _current == "en":
         found = _catalog.get(text, text)
         if isinstance(found, dict):
             found = found["one"] if _count(values) == 1 else found["other"]
         text = found
-    return text.format(**values) if values else text
+    return _branded(text.format(**values) if values else text)
 
 
 def trc(context, text, /, **values):
@@ -79,7 +87,7 @@ def trc(context, text, /, **values):
         if found is not None:
             if isinstance(found, dict):
                 found = found["one"] if _count(values) == 1 else found["other"]
-            return found.format(**values) if values else found
+            return _branded(found.format(**values) if values else found)
     return tr(text, **values)
 
 

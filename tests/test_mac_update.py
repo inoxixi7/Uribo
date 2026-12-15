@@ -9,19 +9,22 @@ from unittest.mock import patch
 
 PROJECT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(PROJECT))
+import branding
 import mac_update
+
+NAME = branding.APP_NAME
 
 
 def fake_bundle(base, version="9.9.9", exe=b"#!/bin/sh\nexit 0\n"):
-    app = Path(base) / "ClassicDrop.app"
+    app = Path(base) / f"{NAME}.app"
     macos = app / "Contents" / "MacOS"
     macos.mkdir(parents=True)
-    binary = macos / "ClassicDrop"
+    binary = macos / NAME
     binary.write_bytes(exe)
     binary.chmod(0o755)
     with open(app / "Contents" / "Info.plist", "wb") as stream:
         plistlib.dump({"CFBundleShortVersionString": version, "CFBundleIdentifier": "test",
-                       "CFBundleExecutable": "ClassicDrop"}, stream)
+                       "CFBundleExecutable": NAME}, stream)
     return app
 
 
@@ -79,7 +82,7 @@ class MacInstallTests(unittest.TestCase):
         subprocess.run(["codesign", "--force", "--deep", "--sign", "-", str(bundle)], check=True,
                        capture_output=True)
         dmg = self.site / "update.dmg"
-        subprocess.run(["hdiutil", "create", "-volname", "ClassicDrop", "-srcfolder", str(staging),
+        subprocess.run(["hdiutil", "create", "-volname", NAME, "-srcfolder", str(staging),
                         "-format", "UDZO", "-ov", str(dmg)], check=True, capture_output=True)
         return dmg, bundle
 
@@ -87,7 +90,7 @@ class MacInstallTests(unittest.TestCase):
         dmg, _ = self.make_dmg("9.9.9")
         target = fake_bundle(self.site / "target", "1.0.0")
         staged = mac_update.stage_update(dmg, target, "9.9.9")
-        self.assertEqual(staged, target.parent / ".ClassicDrop-update.app")
+        self.assertEqual(staged, target.parent / f".{NAME}-update.app")
         self.assertEqual(mac_update.bundle_version(staged), "9.9.9")
         self.assertFalse(list(self.site.glob("mnt*")))
 
@@ -96,7 +99,7 @@ class MacInstallTests(unittest.TestCase):
         target = fake_bundle(self.site / "target", "1.0.0")
         with self.assertRaisesRegex(ValueError, "版本不匹配"):
             mac_update.stage_update(dmg, target, "8.8.8")
-        self.assertFalse((target.parent / ".ClassicDrop-update.app").exists())
+        self.assertFalse((target.parent / f".{NAME}-update.app").exists())
 
     def run_swap(self, target, staged, log, tries="600"):
         script = self.site / "swap.sh"
@@ -117,7 +120,7 @@ class MacInstallTests(unittest.TestCase):
         self.assertEqual(mac_update.bundle_version(target), "9.9.9")
         self.assertFalse(moved.exists())
         self.assertFalse(list(target.parent.glob("*.old.*")))
-        self.assertTrue((target / "Contents" / "MacOS" / "ClassicDrop").exists())
+        self.assertTrue((target / "Contents" / "MacOS" / NAME).exists())
 
     def test_swap_rolls_back_when_the_staged_bundle_is_missing(self):
         target = fake_bundle(self.site / "installed", "1.0.0")

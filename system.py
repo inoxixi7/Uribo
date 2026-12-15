@@ -11,14 +11,16 @@ import stat
 import subprocess
 import sys
 from i18n import tr
+import branding
 
 MAC = sys.platform == "darwin"
 WINDOWS = os.name == "nt"
 MOD = "Command" if MAC else "Control"
 
-DATA = Path(os.environ["LOCALAPPDATA"]) / "ClassicDrop" if WINDOWS else \
-    Path.home() / "Library/Application Support/ClassicDrop"
-LOGS = DATA / "Logs" if WINDOWS else Path.home() / "Library/Logs/ClassicDrop"
+# Its own folders, apart from ClassicDrop's: settings and library records are not shared or carried over.
+DATA = Path(os.environ["LOCALAPPDATA"]) / branding.DATA_DIR if WINDOWS else \
+    Path.home() / "Library/Application Support" / branding.DATA_DIR
+LOGS = DATA / "Logs" if WINDOWS else Path.home() / "Library/Logs" / branding.DATA_DIR
 NO_WINDOW = {"creationflags": subprocess.CREATE_NO_WINDOW} if WINDOWS else {}
 
 # Files and folders macOS writes onto volumes; the iPod does not understand them.

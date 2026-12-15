@@ -11,20 +11,22 @@ from urllib.error import HTTPError, URLError
 
 PROJECT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(PROJECT))
+import branding
 import system
 import updates
 from updates import UpdateError, UpdateInfo, check_for_updates, download_update, notes_in_language, plain_notes, release_history, version_key
 from version import __version__
 DIGEST = "a" * 64
+SETUP = f"{branding.INSTALLER_PREFIX}-v9.9.9.exe"
 
 
-def release(tag, digest=DIGEST, size=10, name="ClassicDropSetup-v9.9.9.exe", **extra):
+def release(tag, digest=DIGEST, size=10, name=SETUP, **extra):
     asset = {"name": name, "browser_download_url": "https://example.invalid/setup.exe", "size": size,
              "url": "https://api.example.invalid/asset/1"}
     if digest is not None:
         asset["digest"] = "sha256:" + digest
-    return {"tag_name": tag, "html_url": "https://github.com/pretenderlu/ClassicDrop/releases/" + tag,
-            "assets": [{"name": "ClassicDrop-Windows-x64.zip"}, asset], "prerelease": False, "draft": False,
+    return {"tag_name": tag, "html_url": branding.RELEASES_URL + "/" + tag,
+            "assets": [{"name": f"{branding.WINDOWS_ZIP_PREFIX}-x64.zip"}, asset], "prerelease": False, "draft": False,
             "body": "- 修复若干问题", **extra}
 
 
@@ -36,27 +38,6 @@ class Reply(io.BytesIO):
 
     def __exit__(self, *_):
         self.close()
-
-
-def cnb_release(tag, digest=DIGEST, size=10, name="ClassicDropSetup-v9.9.9.exe", **extra):
-    asset = {
-        "name": name,
-        "path": f"/pretenderlu/ClassicDrop/-/releases/download/{tag}/{name}",
-        "size_in_byte": size,
-        "hash_algo": "sha256",
-    }
-    if digest is not None:
-        asset["hash_value"] = digest
-    return {
-        "tag_ref": f"refs/tags/{tag}" if tag else "",
-        "title": f"ClassicDrop {tag}",
-        "body": "- 镜像修复若干问题",
-        "published_at": "2026-12-01T08:00:00Z",
-        "is_prerelease": False,
-        "is_draft": False,
-        "assets": [{"name": "ClassicDrop-Windows-x64.zip", "path": "/pretenderlu/ClassicDrop/-/releases/download/x/z.zip"}, asset],
-        **extra,
-    }
 
 
 def latest(payload):
@@ -78,8 +59,8 @@ class CheckTests(unittest.TestCase):
         with latest(release("v9.9.9")) as opened:
             info = check_for_updates("1.5.1")
         request = opened.call_args.args[0]
-        self.assertEqual(request.full_url, "https://api.github.com/repos/pretenderlu/ClassicDrop/releases/latest")
-        self.assertEqual(request.get_header("User-agent"), f"ClassicDrop/{__version__}")
+        self.assertEqual(request.full_url, f"https://api.github.com/repos/{branding.REPOSITORY}/releases/latest")
+        self.assertEqual(request.get_header("User-agent"), f"{branding.APP_NAME}/{__version__}")
         import ssl
         self.assertIsInstance(opened.call_args.kwargs.get("context"), ssl.SSLContext)
         if system.MAC:
@@ -89,22 +70,21 @@ class CheckTests(unittest.TestCase):
                              ("v9.9.9", "", "", 0, "", "", "- 修复若干问题"))
         else:
             self.assertEqual((info.version, info.download_url, info.installer_name, info.size, info.sha256, info.notes),
-                             ("v9.9.9", "https://example.invalid/setup.exe", "ClassicDropSetup-v9.9.9.exe", 10, DIGEST,
+                             ("v9.9.9", "https://example.invalid/setup.exe", SETUP, 10, DIGEST,
                               "- 修复若干问题"))
             self.assertEqual(info.alternate_url, "https://api.example.invalid/asset/1")
-            self.assertEqual(info.mirror_url,
-                             "https://cnb.cool/pretenderlu/ClassicDrop/-/releases/download/v9.9.9/ClassicDropSetup-v9.9.9.exe")
 
     def test_release_that_cannot_be_verified_only_offers_its_page(self):
         for payload in (release("v9.9.9", digest=None), release("v9.9.9", digest="12"),
-                        release("v9.9.9", name="ClassicDrop-1.5.1.exe")):
+                        release("v9.9.9", name=f"{branding.APP_NAME}-1.5.1.exe"),
+                        release("v9.9.9", name="ClassicDropSetup-v9.9.9.exe")):
             with self.subTest(payload=payload["assets"][1]), latest(payload):
                 info = check_for_updates("1.5.1")
             self.assertEqual((info.download_url, info.sha256, info.installer_name), ("", "", ""))
             self.assertTrue(info.url.startswith("https://github.com/"))
 
     def test_mac_picks_the_dmg_for_the_machine_arch(self):
-        dmg = {"name": "ClassicDrop-macOS-arm64-v9.9.9.dmg", "browser_download_url": "https://example.invalid/m.dmg",
+        dmg = {"name": f"{branding.MAC_DMG_PREFIX}-arm64-v9.9.9.dmg", "browser_download_url": "https://example.invalid/m.dmg",
                "size": 20, "url": "https://api.example.invalid/asset/2", "digest": "sha256:" + DIGEST}
         payload = release("v9.9.9")
         payload["assets"].append(dmg)
@@ -129,19 +109,16 @@ class CheckTests(unittest.TestCase):
                 self.assertIsNone(check_for_updates("1.5.1"))
                 opened.assert_called_once()
 
-    def test_check_uses_cnb_if_github_metadata_is_unreadable(self):
+    def test_unreadable_github_metadata_is_an_error_and_nothing_else_is_asked(self):
         bad_assets = release("v9.9.9")
         bad_assets["assets"] = {"unexpected": "object"}
-        mirror = cnb_release("v9.9.9")
         for corrupt in (b"<html>proxy sign-in</html>", b"\xff", b'{"message":"gateway"}',
                         *[json.dumps(payload).encode() for payload in (["unexpected"], release(""), bad_assets,
                           release("v9.9.9", html_url="https://example.invalid/phish"))]):
-            with self.subTest(corrupt=corrupt), patch.object(updates, "urlopen", side_effect=[
-                Reply(corrupt), Reply(json.dumps(mirror).encode())
-            ]) as opened:
-                info = check_for_updates("1.5.1")
-            self.assertEqual(info.url, "https://cnb.cool/pretenderlu/ClassicDrop/-/releases/tag/v9.9.9")
-            self.assertEqual(opened.call_count, 2)
+            with self.subTest(corrupt=corrupt), patch.object(updates, "urlopen", side_effect=[Reply(corrupt)]) as opened, \
+                    self.assertRaises((UpdateError, ValueError)):
+                check_for_updates("1.5.1")
+            self.assertEqual(opened.call_count, 1)
 
     def test_missing_notes_are_empty(self):
         payload = release("v9.9.9")
@@ -149,44 +126,11 @@ class CheckTests(unittest.TestCase):
         with latest(payload):
             self.assertEqual(check_for_updates("1.5.1").notes, "")
 
-    def test_check_falls_back_to_cnb_mirror_when_github_is_unreachable(self):
-        payload = cnb_release("v9.9.9")
-        payload["assets"].append({
-            "name": "ClassicDrop-macOS-arm64-v9.9.9.dmg",
-            "path": "/pretenderlu/ClassicDrop/-/releases/download/v9.9.9/ClassicDrop-macOS-arm64-v9.9.9.dmg",
-            "size_in_byte": 20,
-            "hash_algo": "sha256",
-            "hash_value": DIGEST,
-        })
-        replies = [URLError("timed out"), Reply(json.dumps(payload).encode("utf8"))]
-        with patch.object(updates, "urlopen", side_effect=replies) as opened, \
-                patch.object(updates, "mac_arch", return_value="arm64"):
-            info = check_for_updates("1.5.1")
-        self.assertEqual([c.args[0].full_url for c in opened.call_args_list], [
-            "https://api.github.com/repos/pretenderlu/ClassicDrop/releases/latest",
-            "https://cnb.cool/pretenderlu/ClassicDrop/-/releases/latest",
-        ])
-        self.assertEqual(opened.call_args_list[1].args[0].get_header("Accept"), updates.CNB_WEB_ACCEPT)
-        self.assertEqual(info.url, "https://cnb.cool/pretenderlu/ClassicDrop/-/releases/tag/v9.9.9")
-        expected_name = "ClassicDrop-macOS-arm64-v9.9.9.dmg" if system.MAC else "ClassicDropSetup-v9.9.9.exe"
-        self.assertEqual(info.installer_name, expected_name)
-        self.assertEqual(info.download_url, f"https://cnb.cool/pretenderlu/ClassicDrop/-/releases/download/v9.9.9/{expected_name}")
-        self.assertEqual(info.mirror_url, f"https://github.com/pretenderlu/ClassicDrop/releases/download/v9.9.9/{expected_name}")
-        self.assertEqual(info.sha256, DIGEST)
-
-        # Bad/missing digest or spoofed path on CNB still refuses automatic download and only offers the page.
-        bad_path = cnb_release("v9.9.9")
-        bad_path["assets"][1]["path"] = "/other/repo/-/releases/download/v9.9.9/ClassicDropSetup-v9.9.9.exe"
-        for bad in (cnb_release("v9.9.9", digest=None), cnb_release("v9.9.9", digest="12"), bad_path):
-            with patch.object(updates, "urlopen", side_effect=[URLError("reset"), Reply(json.dumps(bad).encode("utf8"))]):
-                info = check_for_updates("1.5.1")
-            self.assertEqual((info.download_url, info.sha256, info.mirror_url), ("", "", ""))
-            self.assertTrue(info.url.startswith("https://cnb.cool/"))
-
-        # When both GitHub and CNB fail, the original GitHub error is surfaced.
-        with patch.object(updates, "urlopen", side_effect=[URLError("gh-offline"), URLError("cnb-offline")]):
+    def test_github_unreachable_is_reported_without_a_mirror(self):
+        with patch.object(updates, "urlopen", side_effect=[URLError("gh-offline")]) as opened:
             with self.assertRaisesRegex(URLError, "gh-offline"):
                 check_for_updates("1.5.1")
+        self.assertEqual(opened.call_count, 1)
 
 
 class HistoryTests(unittest.TestCase):
@@ -199,18 +143,18 @@ class HistoryTests(unittest.TestCase):
         with latest(payload) as opened:
             releases, update = release_history("1.5.1")
         self.assertEqual(opened.call_args.args[0].full_url,
-                         "https://api.github.com/repos/pretenderlu/ClassicDrop/releases?per_page=30")
+                         f"https://api.github.com/repos/{branding.REPOSITORY}/releases?per_page=30")
         self.assertEqual([(r.version, r.published, r.notes) for r in releases],
                          [("v9.9.9", "2026-12-01", "· 修复若干问题"), ("v1.5.1", "2026-11-22", "下载\n\n· a.exe：见 Issues。")])
         self.assertTrue(all(r.url.startswith("https://github.com/") for r in releases))
         self.assertEqual((update.version, update.installer_name, update.sha256),
-                         ("v9.9.9", "", "") if system.MAC else ("v9.9.9", "ClassicDropSetup-v9.9.9.exe", DIGEST))
+                         ("v9.9.9", "", "") if system.MAC else ("v9.9.9", SETUP, DIGEST))
         with latest(payload):
             self.assertIsNone(release_history("9.9.9")[1])
         with latest([]):
             self.assertEqual(release_history("1.5.1"), ((), None))
         with patch.object(updates, "urlopen", side_effect=[
-            Reply(b'{"message":"API rate limit exceeded"}'), URLError("mirror offline")
+            Reply(b'{"message":"API rate limit exceeded"}')
         ]), self.assertRaisesRegex(UpdateError, "无法识别"):
             release_history("1.5.1")
 
@@ -225,31 +169,11 @@ class HistoryTests(unittest.TestCase):
         self.assertEqual(plain_notes(notes), "新功能\n· 英文界面")  # the tests run in Chinese
         self.assertEqual(notes_in_language("只有中文\n", english=True), "只有中文\n")
 
-    def test_history_falls_back_to_cnb_mirror_when_github_is_unreachable(self):
-        older = cnb_release("v1.5.1", published_at="2026-11-22T12:27:38Z", body="- 旧版")
-        newest = cnb_release("v9.9.9", published_at="2026-12-01T08:00:00Z")
-        cnb_payload = {"releases": [older, cnb_release("v9.9.10", is_draft=True), newest, cnb_release("v10.0.0", is_prerelease=True)]}
-        replies = [URLError("blocked"), Reply(json.dumps(cnb_payload).encode("utf8"))]
-        with patch.object(updates, "urlopen", side_effect=replies) as opened:
-            releases, update = release_history("1.5.1")
-        self.assertEqual([c.args[0].full_url for c in opened.call_args_list], [
-            "https://api.github.com/repos/pretenderlu/ClassicDrop/releases?per_page=30",
-            "https://cnb.cool/pretenderlu/ClassicDrop/-/releases",
-        ])
-        self.assertEqual([(r.version, r.published) for r in releases], [("v9.9.9", "2026-12-01"), ("v1.5.1", "2026-11-22")])
-        self.assertTrue(all(r.url.startswith("https://cnb.cool/") for r in releases))
-        self.assertEqual(update.version, "v9.9.9")
-        self.assertEqual(update.sha256, "" if system.MAC else DIGEST)
-
-    def test_history_uses_cnb_on_bad_github_metadata(self):
-        mirror = {"releases": [cnb_release("v9.9.9")]}
-        for corrupt in (b"<html>proxy error</html>", b'{"message":"gateway"}', b'["invalid"]'):
-            with self.subTest(corrupt=corrupt), patch.object(updates, "urlopen", side_effect=[
-                Reply(corrupt), Reply(json.dumps(mirror).encode())
-            ]) as opened:
-                releases, update = release_history("1.5.1")
-            self.assertEqual((releases[0].version, update.version), ("v9.9.9", "v9.9.9"))
-            self.assertEqual(opened.call_args.args[0].full_url, updates.MIRROR_RELEASES_URL)
+    def test_history_from_github_only(self):
+        with patch.object(updates, "urlopen", side_effect=[URLError("blocked")]) as opened:
+            with self.assertRaisesRegex(URLError, "blocked"):
+                release_history("1.5.1")
+        self.assertEqual(opened.call_count, 1)
 
 
 class DownloadTests(unittest.TestCase):
@@ -359,53 +283,23 @@ class DownloadTests(unittest.TestCase):
             self.assertIn(text, str(result))
             opened.assert_not_called()
 
-    def test_download_switches_to_mirror_and_skips_unsynced_404_mirror(self):
-        mirrored = UpdateInfo(
-            "v9.9.9", "https://github.com/x", "https://dl.invalid/setup.exe", "setup.exe",
-            len(self.content), hashlib.sha256(self.content).hexdigest(), "https://api.invalid/asset",
-            mirror_url="https://cnb.cool/pretenderlu/ClassicDrop/-/releases/download/v9.9.9/setup.exe",
-        )
-        # Primary fails once -> immediately falls back to CNB mirror and succeeds with SHA-256 check.
-        result, opened, _ = self.run_download([URLError("reset"), Reply(self.content)], mirrored)
-        self.assertEqual(result.read_bytes(), self.content)
-        self.assertEqual([c.args[0].full_url for c in opened.call_args_list], [mirrored.download_url, mirrored.mirror_url])
-        self.target.unlink()
-
-        # If CNB mirror has not finished syncing (404), skip it and succeed via GitHub asset API.
-        mirror_404 = HTTPError(mirrored.mirror_url, 404, "Not Found", {}, None)
-        result, opened, _ = self.run_download([URLError("reset"), mirror_404, Reply(self.content)], mirrored)
-        self.assertEqual(result.read_bytes(), self.content)
-        self.assertEqual([c.args[0].full_url for c in opened.call_args_list],
-                         [mirrored.download_url, mirrored.mirror_url, mirrored.alternate_url])
-        self.target.unlink()
-
-        # If mirror returns 404 and GitHub asset API also fails, skip retrying the 404 mirror again.
-        result, opened, _ = self.run_download([URLError("reset"), mirror_404, URLError("still-down")], mirrored)
-        self.assertIn("下载失败", str(result))
-        self.assertEqual([c.args[0].full_url for c in opened.call_args_list],
-                         [mirrored.download_url, mirrored.mirror_url, mirrored.alternate_url])
-
     def test_forbidden_download_switches_addresses_but_bad_hash_stops(self):
-        from dataclasses import replace
-        mirror_url = "https://cnb.cool/pretenderlu/ClassicDrop/-/releases/download/v9.9.9/setup.exe"
-        info = replace(self.info, mirror_url=mirror_url)
+        info = self.info
         forbidden = HTTPError(info.download_url, 403, "Forbidden", {}, None)
         result, opened, _ = self.run_download([forbidden, Reply(self.content)], info)
         self.assertEqual(result.read_bytes(), self.content)
-        self.assertEqual([c.args[0].full_url for c in opened.call_args_list], [info.download_url, mirror_url])
+        # A refused address is not asked again; GitHub's asset API is the other way in.
+        self.assertEqual([c.args[0].full_url for c in opened.call_args_list], [info.download_url, info.alternate_url])
         self.target.unlink()
 
         result, opened, _ = self.run_download([forbidden, Reply(b"x" * len(self.content))], info)
         self.assertIn("校验失败", str(result))
         self.assertEqual((opened.call_count, self.leftovers()), (2, []))
 
-        denied_everywhere = [
-            forbidden, HTTPError(mirror_url, 403, "Forbidden", {}, None),
-            HTTPError(info.alternate_url, 403, "Forbidden", {}, None),
-        ]
+        denied_everywhere = [forbidden, HTTPError(info.alternate_url, 403, "Forbidden", {}, None)]
         result, opened, _ = self.run_download(denied_everywhere, info)
         self.assertIsInstance(result, UpdateError)
-        self.assertEqual((opened.call_count, self.leftovers()), (3, []))
+        self.assertEqual((opened.call_count, self.leftovers()), (2, []))
 
 
 class ReleaseConsistencyTests(unittest.TestCase):
@@ -414,17 +308,17 @@ class ReleaseConsistencyTests(unittest.TestCase):
         self.assertRegex(__version__, r"^\d+\.\d+\.\d+(-(alpha|beta|rc)\.\d+)?$")
         for name in ("README.md", "README.en.md"):
             readme = (PROJECT / name).read_text(encoding="utf8")
-            self.assertTrue(readme.startswith(f"# ClassicDrop {__version__}\n"), name)
-            self.assertEqual(set(re.findall(r"ClassicDropSetup-v([\d.]+(?:-[a-z]+\.\d+)?)\.exe", readme)),
+            self.assertTrue(readme.startswith(f"# {branding.APP_NAME} {__version__}\n"), name)
+            self.assertEqual(set(re.findall(re.escape(branding.INSTALLER_PREFIX) + r"-v([\d.]+(?:-[a-z]+\.\d+)?)\.exe", readme)),
                              {__version__}, name)
         for name in ("app.py", "import_dialog.py", "updates.py"):
             self.assertNotIn(__version__, (PROJECT / name).read_text(encoding="utf8"), name)
 
     def test_installer_and_workflow_use_the_same_names(self):
-        script = (PROJECT / "installer" / "ClassicDrop.iss").read_text(encoding="utf8")
-        self.assertIn("OutputBaseFilename=ClassicDropSetup-v{#MyAppVersion}", script)
-        self.assertTrue(updates.INSTALLER.fullmatch(f"ClassicDropSetup-v{__version__}.exe"))
+        script = (PROJECT / "installer" / f"{branding.APP_NAME}.iss").read_text(encoding="utf8")
+        self.assertIn(f"OutputBaseFilename={branding.INSTALLER_PREFIX}-v{{#MyAppVersion}}", script)
+        self.assertTrue(updates.INSTALLER.fullmatch(f"{branding.INSTALLER_PREFIX}-v{__version__}.exe"))
         self.assertIn(updates.REPOSITORY, script)
         workflow = (PROJECT / ".github" / "workflows" / "release.yml").read_text(encoding="utf8")
-        self.assertIn("ClassicDropSetup-*.exe", workflow)
+        self.assertIn(f"{branding.INSTALLER_PREFIX}-*.exe", workflow)
         self.assertIn("--draft", workflow)

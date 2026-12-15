@@ -48,7 +48,7 @@ jobs:
           TMP: ${{ runner.temp }}
         run: python -m unittest discover -s tests -p "test_*.py" -v
 
-      - name: Build ClassicDrop
+      - name: Build Uribo
         shell: pwsh
         run: .\build.ps1 -Python python
 
@@ -57,28 +57,28 @@ jobs:
         shell: pwsh
         run: |
           $json = "$env:RUNNER_TEMP\self-test.json"
-          $p = Start-Process -PassThru -FilePath "dist\ClassicDrop\ClassicDrop.exe" -ArgumentList "--self-test", $json
+          $p = Start-Process -PassThru -FilePath "dist\Uribo\Uribo.exe" -ArgumentList "--self-test", $json
           if (-not $p.WaitForExit(120000)) { $p.Kill(); throw "self-test timed out" }
           Get-Content $json
           if ($p.ExitCode -ne 0) { exit 1 }
 
       - name: Create portable ZIP
-        run: python -c "import shutil; shutil.make_archive('dist/ClassicDrop-Windows-x64', 'zip', 'dist', 'ClassicDrop')"
+        run: python -c "import shutil; shutil.make_archive('dist/Uribo-Windows-x64', 'zip', 'dist', 'Uribo')"
 
       - name: Install Inno Setup
         run: choco install innosetup --no-progress -y
 
       - name: Build installer
         shell: pwsh
-        run: '& "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" installer\ClassicDrop.iss'
+        run: '& "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" installer\Uribo.iss'
 
       - name: Upload Windows packages
         uses: actions/upload-artifact@v7
         with:
-          name: ClassicDrop-Windows
+          name: Uribo-Windows
           path: |
-            dist/ClassicDrop-Windows-x64.zip
-            dist/installer/ClassicDropSetup-*.exe
+            dist/Uribo-Windows-x64.zip
+            dist/installer/UriboSetup-*.exe
           if-no-files-found: error
           retention-days: 30
 
@@ -91,18 +91,18 @@ jobs:
       - name: Download Windows packages
         uses: actions/download-artifact@v8
         with:
-          name: ClassicDrop-Windows
+          name: Uribo-Windows
 
       - name: Expand portable ZIP
         shell: pwsh
-        run: Expand-Archive -LiteralPath ClassicDrop-Windows-x64.zip -DestinationPath app
+        run: Expand-Archive -LiteralPath Uribo-Windows-x64.zip -DestinationPath app
 
       - name: Run bundled self-test under emulation
         # 限时等待，避免 PyInstaller 的崩溃对话框把任务挂住。
         shell: pwsh
         run: |
           $json = "$env:RUNNER_TEMP\self-test.json"
-          $p = Start-Process -PassThru -FilePath "$PWD\app\ClassicDrop\ClassicDrop.exe" -ArgumentList "--self-test", $json
+          $p = Start-Process -PassThru -FilePath "$PWD\app\Uribo\Uribo.exe" -ArgumentList "--self-test", $json
           if (-not $p.WaitForExit(120000)) { $p.Kill(); throw "self-test timed out" }
           Get-Content $json
           $report = Get-Content $json -Raw | ConvertFrom-Json
@@ -147,11 +147,11 @@ jobs:
       - name: Run tests
         run: python -m unittest discover -s tests -p "test_*.py" -v
 
-      - name: Build ClassicDrop.app and DMG
+      - name: Build Uribo.app and DMG
         run: bash build_mac.sh python
 
       - name: Verify the ad-hoc signature like the updater does
-        run: codesign --verify --deep --strict dist/ClassicDrop.app
+        run: codesign --verify --deep --strict dist/Uribo.app
 
       - name: Run bundled self-test
         # 打包好的程序先自检一遍：签名、FFmpeg、afconvert、tkdnd 全部通过才继续。
@@ -162,8 +162,8 @@ jobs:
       - name: Upload macOS package
         uses: actions/upload-artifact@v7
         with:
-          name: ClassicDrop-macOS-${{ matrix.arch }}
-          path: dist/ClassicDrop-macOS-${{ matrix.arch }}-*.dmg
+          name: Uribo-macOS-${{ matrix.arch }}
+          path: dist/Uribo-macOS-${{ matrix.arch }}-*.dmg
           if-no-files-found: error
           retention-days: 30
 
@@ -193,7 +193,7 @@ jobs:
         uses: actions/download-artifact@v8
         with:
           # 只上传安装包，截图等诊断构件不进 Release。
-          pattern: ClassicDrop-*
+          pattern: Uribo-*
           path: packages
           merge-multiple: true
 
@@ -207,5 +207,5 @@ jobs:
           gh release create "$GITHUB_REF_NAME" "${files[@]}" \
             --repo "$GITHUB_REPOSITORY" \
             --draft \
-            --title "ClassicDrop $GITHUB_REF_NAME" \
+            --title "Uribo $GITHUB_REF_NAME" \
             --notes "$(printf '发布说明待补充。\n\n---\n<!-- en -->\nRelease notes to come.')"

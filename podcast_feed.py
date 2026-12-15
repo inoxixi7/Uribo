@@ -18,6 +18,7 @@ import diagnostics
 from music_import import cover_size
 import system
 from progress import counted, percent
+import branding
 import updates
 from version import __version__
 from i18n import tr
@@ -223,7 +224,7 @@ def remove_subscription(feed_url, path=SUBSCRIPTIONS_FILE):
 
 
 def _user_agent():
-    return f"ClassicDrop/{__version__} ({updates.PROJECT_URL})"
+    return f"{branding.APP_NAME}/{__version__} ({branding.PROJECT_URL})"
 
 
 def _validate_http_url(url):

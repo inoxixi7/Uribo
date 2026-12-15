@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build ClassicDrop.app (PyInstaller --onedir --windowed), ad-hoc sign it and pack a DMG.
+# Build the .app named in branding.py (PyInstaller --onedir --windowed), ad-hoc sign it and pack a DMG.
 # Usage: bash build_mac.sh [python]   — run from the repo root on macOS.
 set -euo pipefail
 
@@ -8,6 +8,8 @@ ROOT="$(cd "$(dirname "$0")" && pwd)"
 cd "$ROOT"
 
 VERSION="$("$PYTHON" -c "from version import __version__; print(__version__)")"
+NAME="$("$PYTHON" -c "import branding; print(branding.APP_NAME)")"
+DMG_PREFIX="$("$PYTHON" -c "import branding; print(branding.MAC_DMG_PREFIX)")"
 ARCH="$(uname -m)"; if [ "$ARCH" = "x86_64" ]; then ARCH="x64"; fi   # DMG naming: arm64 or x64
 
 # Bundled FFmpeg comes from the imageio-ffmpeg mac wheel for this arch.
@@ -23,7 +25,7 @@ PY
 )"
 
 # Application icon: derive an .icns from the Windows .ico with Pillow (no committed binary).
-ICON="$ROOT/build/ClassicDrop.icns"
+ICON="$ROOT/build/$NAME.icns"
 mkdir -p "$ROOT/build" "$ROOT/dist"
 "$PYTHON" - "$ICON" <<'PY'
 import sys
@@ -36,7 +38,7 @@ PY
 
 PYI_ARGS=(
     -m PyInstaller --noconfirm --onedir --windowed --noupx
-    --name ClassicDrop --paths "$ROOT/vendor"
+    --name "$NAME" --paths "$ROOT/vendor"
     --workpath "$ROOT/build" --specpath "$ROOT/build" --distpath "$ROOT/dist"
     --icon "$ICON"
     --add-data "$ROOT/assets/support_qr.png:assets"
@@ -55,28 +57,30 @@ for dist in mutagen imageio-ffmpeg pycryptodome pillow wasmtime whenever tkinter
 done
 "$PYTHON" "${PYI_ARGS[@]}" "$ROOT/app.py"
 
-APP="$ROOT/dist/ClassicDrop.app"
+APP="$ROOT/dist/$NAME.app"
 PLIST="$APP/Contents/Info.plist"
 MIN_MACOS="12.0"
 if [ "$ARCH" = "x64" ]; then MIN_MACOS="10.13"; fi
 "$PYTHON" - "$PLIST" "$VERSION" "$MIN_MACOS" <<'PY'
 import os, plistlib, sys
+import branding
 path, version, min_macos = sys.argv[1], sys.argv[2], sys.argv[3]
+name = branding.APP_NAME
 with open(path, "rb") as f:
     info = plistlib.load(f)
 # Permission prompts in English, with Chinese in zh-Hans.lproj. Listing both localizations also lets the
 # system's own panels (open/save, permission prompts) follow the Mac's language.
 prompts = {
-    "en": {"volumes": "ClassicDrop needs to read and write the library and songs on your iPod.",
+    "en": {"volumes": f"{name} needs to read and write the library and songs on your iPod.",
            "folders": "Used to choose music files to send to your iPod."},
-    "zh-Hans": {"volumes": "ClassicDrop 需要读写 iPod 上的曲库和歌曲。",
+    "zh-Hans": {"volumes": f"{name} 需要读写 iPod 上的曲库和歌曲。",
                 "folders": "用于选择要传入 iPod 的音乐文件。"},
 }
 KEYS = {"NSRemovableVolumesUsageDescription": "volumes", "NSDocumentsFolderUsageDescription": "folders",
         "NSDownloadsFolderUsageDescription": "folders", "NSDesktopFolderUsageDescription": "folders"}
-info.update(CFBundleIdentifier="io.github.pretenderlu.classicdrop", CFBundleShortVersionString=version,
+info.update(CFBundleIdentifier=branding.MAC_BUNDLE_ID, CFBundleShortVersionString=version,
             CFBundleVersion=version.split("-")[0],  # numbers only; the short version keeps "-beta.1"
-            CFBundleDisplayName="ClassicDrop", NSHighResolutionCapable=True,
+            CFBundleName=name, CFBundleDisplayName=name, NSHighResolutionCapable=True,
             LSMinimumSystemVersion=min_macos, CFBundleDevelopmentRegion="en",
             CFBundleLocalizations=list(prompts),
             **{key: prompts["en"][name] for key, name in KEYS.items()})
@@ -94,11 +98,11 @@ PY
 # Ad-hoc signature only; the DMG still needs the Gatekeeper workaround in README.
 codesign --force --deep --sign - "$APP"
 
-DMG="$ROOT/dist/ClassicDrop-macOS-$ARCH-v$VERSION.dmg"
+DMG="$ROOT/dist/$DMG_PREFIX-$ARCH-v$VERSION.dmg"
 STAGING="$ROOT/build/dmg-staging"
 rm -rf "$STAGING"
 mkdir -p "$STAGING"
 cp -R "$APP" "$STAGING/"
 ln -s /Applications "$STAGING/Applications"
-hdiutil create -volname ClassicDrop -srcfolder "$STAGING" -format UDZO -ov "$DMG"
+hdiutil create -volname "$NAME" -srcfolder "$STAGING" -format UDZO -ov "$DMG"
 echo "Built $DMG"

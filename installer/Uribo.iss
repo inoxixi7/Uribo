@@ -1,4 +1,5 @@
-; Build with: ISCC installer\ClassicDrop.iss   (after build.ps1 has produced dist\ClassicDrop)
+; Build with: ISCC installer\Uribo.iss   (after build.ps1 has produced dist\Uribo)
+; The names and the AppId repeat branding.py; tests/test_branding.py checks that they agree.
 #ifndef MyAppVersion
   #define VersionFile FileOpen(AddBackslash(SourcePath) + "..\version.py")
   #define VersionLine FileRead(VersionFile)
@@ -6,7 +7,7 @@
   #define MyAppVersion Copy(VersionLine, Pos('"', VersionLine) + 1, RPos('"', VersionLine) - Pos('"', VersionLine) - 1)
 #endif
 #ifndef SourceDir
-  #define SourceDir "..\dist\ClassicDrop"
+  #define SourceDir "..\dist\Uribo"
 #endif
 ; The Windows version resource takes four numbers only, so "2.1.0-beta.1" is recorded there as 2.1.0.0.
 #if Pos("-", MyAppVersion) > 0
@@ -14,12 +15,12 @@
 #else
   #define MyAppNumericVersion MyAppVersion
 #endif
-#define MyAppName "ClassicDrop"
-#define MyAppPublisher "pretenderlu"
-#define MyAppURL "https://github.com/pretenderlu/ClassicDrop"
+#define MyAppName "Uribo"
+#define MyAppPublisher "inoxixi7"
+#define MyAppURL "https://github.com/inoxixi7/ClassicDrop"
 
 [Setup]
-AppId={{CA5BFAD3-452D-4355-A542-394534B8F732}
+AppId={{437F8D47-16A3-4418-8EA2-CB00DF00AF17}
 AppName={#MyAppName}
 AppVersion={#MyAppVersion}
 AppVerName={#MyAppName} {#MyAppVersion}
@@ -28,16 +29,16 @@ AppPublisherURL={#MyAppURL}
 AppSupportURL={#MyAppURL}/issues
 AppUpdatesURL={#MyAppURL}/releases
 VersionInfoVersion={#MyAppNumericVersion}.0
-DefaultDirName={localappdata}\Programs\ClassicDrop
-DefaultGroupName=ClassicDrop
+DefaultDirName={localappdata}\Programs\{#MyAppName}
+DefaultGroupName={#MyAppName}
 DisableProgramGroupPage=yes
 PrivilegesRequired=lowest
 OutputDir=..\dist\installer
-OutputBaseFilename=ClassicDropSetup-v{#MyAppVersion}
+OutputBaseFilename=UriboSetup-v{#MyAppVersion}
 SetupIconFile=..\ClassicDrop.ico
 LicenseFile=..\LICENSE
 UninstallDisplayName={#MyAppName}
-UninstallDisplayIcon={app}\ClassicDrop.exe
+UninstallDisplayIcon={app}\{#MyAppName}.exe
 Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
@@ -66,8 +67,8 @@ Type: filesandordirs; Name: "{app}\_internal"
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"
 
 [Icons]
-Name: "{autoprograms}\ClassicDrop"; Filename: "{app}\ClassicDrop.exe"; WorkingDir: "{app}"
-Name: "{autodesktop}\ClassicDrop"; Filename: "{app}\ClassicDrop.exe"; WorkingDir: "{app}"; Tasks: desktopicon
+Name: "{autoprograms}\{#MyAppName}"; Filename: "{app}\{#MyAppName}.exe"; WorkingDir: "{app}"
+Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppName}.exe"; WorkingDir: "{app}"; Tasks: desktopicon
 
 [Run]
-Filename: "{app}\ClassicDrop.exe"; Description: "{cm:LaunchProgram,ClassicDrop}"; Flags: postinstall nowait
+Filename: "{app}\{#MyAppName}.exe"; Description: "{cm:LaunchProgram,{#MyAppName}}"; Flags: postinstall nowait

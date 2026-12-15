@@ -5,6 +5,8 @@ param(
 )
 $ErrorActionPreference = "Stop"
 $projectPath = $PSScriptRoot
+$appName = & $Python -c "import sys; sys.path.insert(0, r'$projectPath'); import branding; print(branding.APP_NAME)"
+if ($LASTEXITCODE -ne 0 -or -not $appName) { throw "Could not read the program name from branding.py." }
 $encoder = & $Python -c "from pathlib import Path; import imageio_ffmpeg; print(next((Path(imageio_ffmpeg.__file__).parent / 'binaries').glob('ffmpeg-win-x86_64-*.exe')))"
 if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $encoder -PathType Leaf)) {
     throw "Install the Windows x64 imageio-ffmpeg wheel listed in requirements-build.txt."
@@ -17,7 +19,7 @@ foreach ($tool in @("qaac64.exe", "refalac64.exe", "libsoxr64.dll")) {
 }
 $argsList = @(
     "-m", "PyInstaller", "--noconfirm", "--onedir", "--windowed", "--noupx",
-    "--name", "ClassicDrop", "--paths", (Join-Path $projectPath "vendor"),
+    "--name", $appName, "--paths", (Join-Path $projectPath "vendor"),
     "--workpath", $BuildDirectory, "--specpath", $BuildDirectory, "--distpath", $Destination,
     "--icon", (Join-Path $projectPath "ClassicDrop.ico"),
     "--add-data", ((Join-Path $projectPath "ClassicDrop.ico") + ";."),

@@ -1270,7 +1270,6 @@ CATALOG = {
     "## 复现步骤": "## Steps to Reproduce",
     "## 诊断信息": "## Diagnostics",
     "（已复制到剪贴板，请粘贴到这里）": "(Copied to the clipboard. Paste it here.)",
-    "CNB 镜像返回的更新记录无法识别。": "Couldn’t understand the release info from the CNB mirror.",
     "GitHub 返回的更新记录无法识别。": "Couldn’t understand the release info from GitHub.",
     "更新包校验失败，已阻止安装。": "The update failed verification and wasn’t installed.",
     "该版本缺少安装包校验信息，请前往发布页手动下载。": "This release has no checksum for the installer. Download it from the release page instead.",

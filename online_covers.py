@@ -14,6 +14,7 @@ from urllib.request import Request, urlopen
 
 import diagnostics
 from music_import import cover_size
+import branding
 import updates
 from version import __version__
 from i18n import tr
@@ -177,7 +178,7 @@ def _allowed_image_url(url):
 
 
 def _user_agent():
-    return f"ClassicDrop/{__version__} ({updates.PROJECT_URL})"
+    return f"{branding.APP_NAME}/{__version__} ({branding.PROJECT_URL})"
 
 
 def _http_get(url, *, accept="application/json", timeout=REQUEST_TIMEOUT, max_bytes=MAX_JSON_BYTES):

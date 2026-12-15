@@ -1,4 +1,4 @@
-"""Find a newer release on GitHub (with CNB mirror fallback) and download its installer. No interface code lives here."""
+"""Find a newer release on GitHub and download its installer. No interface code lives here."""
 
 import hashlib
 import json
@@ -9,21 +9,19 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 from urllib.error import HTTPError, URLError
-from urllib.parse import quote, urlencode
+from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
 from version import __version__
+import branding
 import cpuarch
 import diagnostics
 import system
 import i18n
 from i18n import tr
 
-REPOSITORY = "pretenderlu/ClassicDrop"
-PROJECT_URL = "https://github.com/" + REPOSITORY
-MIRROR_HOST = "https://cnb.cool"
-MIRROR_RELEASES_URL = f"{MIRROR_HOST}/{REPOSITORY}/-/releases"
-CNB_WEB_ACCEPT = "application/vnd.cnb.web+json"
+REPOSITORY = branding.REPOSITORY
+PROJECT_URL = branding.PROJECT_URL
 DOWNLOAD_TIMEOUT = 25
 # A connection that keeps a trickle going never hits DOWNLOAD_TIMEOUT; less than this much in STALL_SECONDS
 # counts as stuck and the next address is tried, continuing from what has arrived.
@@ -44,8 +42,8 @@ def issue_url(device=""):
     return PROJECT_URL + "/issues/new?" + urlencode({"body": body})
 
 
-INSTALLER = re.compile(r"ClassicDropSetup-[\w.\-]+\.exe")
-MAC_DMG = re.compile(r"ClassicDrop-macOS-(arm64|x64)-[\w.\-]+\.dmg")
+INSTALLER = re.compile(re.escape(branding.INSTALLER_PREFIX) + r"-[\w.\-]+\.exe")
+MAC_DMG = re.compile(re.escape(branding.MAC_DMG_PREFIX) + r"-(arm64|x64)-[\w.\-]+\.dmg")
 
 
 def mac_arch():
@@ -75,7 +73,6 @@ class UpdateInfo:
     sha256: str = ""
     alternate_url: str = ""
     notes: str = ""
-    mirror_url: str = ""
 
 
 @dataclass(frozen=True)
@@ -145,23 +142,8 @@ def _ssl_context():
 
 
 def _open(url, accept, timeout, headers=None):
-    request = Request(url, headers={"Accept": accept, "User-Agent": f"ClassicDrop/{__version__}", **(headers or {})})
+    request = Request(url, headers={"Accept": accept, "User-Agent": f"{branding.APP_NAME}/{__version__}", **(headers or {})})
     return urlopen(request, timeout=timeout, context=_ssl_context())
-
-
-def _mirror_asset_url(repository, tag, name):
-    if not repository or not tag or not name:
-        return ""
-    return f"{MIRROR_HOST}/{repository}/-/releases/download/{quote(tag, safe='')}/{quote(name, safe='')}"
-
-
-def _cnb_release_url(repository, tag):
-    return f"{MIRROR_HOST}/{repository}/-/releases/tag/{quote(tag, safe='')}"
-
-
-def _cnb_tag(payload):
-    tag = str(payload.get("tag_ref", "") or payload.get("tag_name", ""))
-    return tag.removeprefix("refs/tags/")
 
 
 def _match_installer(asset):
@@ -174,59 +156,27 @@ def _match_installer(asset):
 
 def check_for_updates(current_version=__version__, repository=REPOSITORY, timeout=10):
     """The newest published release if it is newer than current_version, otherwise None."""
-    try:
-        with _open(f"https://api.github.com/repos/{repository}/releases/latest", "application/vnd.github+json", timeout) as reply:
-            payload = json.load(reply)
-        if not isinstance(payload, dict) or not _github_release_fields(payload):
-            raise UpdateError(tr("GitHub 返回的更新记录无法识别。"))
-        return _update_info(payload, current_version, repository)
-    except (OSError, ValueError, UpdateError) as primary:
-        diagnostics.log.info("GitHub 检查更新不可用，尝试 CNB 镜像：%s", primary)
-        try:
-            with _open(f"{MIRROR_HOST}/{repository}/-/releases/latest", CNB_WEB_ACCEPT, timeout) as reply:
-                return _cnb_update_info(json.load(reply), current_version, repository)
-        except Exception as secondary:
-            diagnostics.log.info("CNB 镜像检查更新不可用：%s", secondary)
-            raise primary
-
-
-def _cnb_release_history(current_version, repository, timeout):
-    with _open(f"{MIRROR_HOST}/{repository}/-/releases", CNB_WEB_ACCEPT, timeout) as reply:
+    with _open(f"https://api.github.com/repos/{repository}/releases/latest", "application/vnd.github+json", timeout) as reply:
         payload = json.load(reply)
-    rows = payload.get("releases") if isinstance(payload, dict) else None
-    if not isinstance(rows, list):
-        raise UpdateError(tr("CNB 镜像返回的更新记录无法识别。"))
-    published = sorted((r for r in rows if isinstance(r, dict) and not r.get("is_draft") and not r.get("draft")
-                        and not r.get("is_prerelease") and not r.get("prerelease") and _cnb_tag(r)),
-                       key=lambda r: version_key(_cnb_tag(r)), reverse=True)
-    releases = tuple(Release(_cnb_tag(r), _cnb_release_url(repository, _cnb_tag(r)),
-                             str(r.get("published_at") or "")[:10], plain_notes(str(r.get("body") or "")))
-                     for r in published)
-    return releases, (_cnb_update_info(published[0], current_version, repository) if published else None)
+    if not isinstance(payload, dict) or not _github_release_fields(payload):
+        raise UpdateError(tr("GitHub 返回的更新记录无法识别。"))
+    return _update_info(payload, current_version, repository)
 
 
 def release_history(current_version=__version__, repository=REPOSITORY, timeout=10):
     """Published releases, newest first, and the update the newest offers over current_version, if any."""
-    try:
-        with _open(f"https://api.github.com/repos/{repository}/releases?per_page=30", "application/vnd.github+json", timeout) as reply:
-            payload = json.load(reply)
-        if not isinstance(payload, list):
-            raise UpdateError(tr("GitHub 返回的更新记录无法识别。"))
-        rows = [r for r in payload if isinstance(r, dict) and _github_release_fields(r)]
-        if payload and not rows:
-            raise UpdateError(tr("GitHub 返回的更新记录无法识别。"))
-        published = sorted((r for r in rows if not r.get("draft") and not r.get("prerelease")),
-                           key=lambda r: version_key(r["tag_name"]), reverse=True)
-        releases = tuple(Release(r["tag_name"], r["html_url"], str(r.get("published_at") or "")[:10],
-                                 plain_notes(str(r.get("body") or ""))) for r in published)
-        return releases, (_update_info(published[0], current_version, repository) if published else None)
-    except (OSError, ValueError, UpdateError) as primary:
-        diagnostics.log.info("GitHub 读取更新记录不可用，尝试 CNB 镜像：%s", primary)
-        try:
-            return _cnb_release_history(current_version, repository, timeout)
-        except Exception as secondary:
-            diagnostics.log.info("CNB 镜像读取更新记录不可用：%s", secondary)
-            raise primary
+    with _open(f"https://api.github.com/repos/{repository}/releases?per_page=30", "application/vnd.github+json", timeout) as reply:
+        payload = json.load(reply)
+    if not isinstance(payload, list):
+        raise UpdateError(tr("GitHub 返回的更新记录无法识别。"))
+    rows = [r for r in payload if isinstance(r, dict) and _github_release_fields(r)]
+    if payload and not rows:
+        raise UpdateError(tr("GitHub 返回的更新记录无法识别。"))
+    published = sorted((r for r in rows if not r.get("draft") and not r.get("prerelease")),
+                       key=lambda r: version_key(r["tag_name"]), reverse=True)
+    releases = tuple(Release(r["tag_name"], r["html_url"], str(r.get("published_at") or "")[:10],
+                             plain_notes(str(r.get("body") or ""))) for r in published)
+    return releases, (_update_info(published[0], current_version, repository) if published else None)
 
 
 def _github_release_fields(payload):
@@ -251,36 +201,12 @@ def _update_info(payload, current_version, repository=REPOSITORY):
             installer.get("browser_download_url", "")).startswith("https://"):
         installer = {}
     name = installer.get("name", "")
-    mirror_url = _mirror_asset_url(repository, tag, name) if installer else ""
     size = installer.get("size", 0)
     if type(size) is not int or size < 0:
         raise UpdateError(tr("GitHub 返回的更新记录无法识别。"))
     return UpdateInfo(tag, url, installer.get("browser_download_url", ""), name,
                       size, digest.removeprefix("sha256:").lower() if installer else "",
-                      installer.get("url", ""), str(payload.get("body", "") or ""), mirror_url)
-
-
-def _cnb_update_info(payload, current_version, repository=REPOSITORY):
-    if (not isinstance(payload, dict) or payload.get("is_draft") or payload.get("draft")
-            or payload.get("is_prerelease") or payload.get("prerelease")):
-        return None
-    tag = _cnb_tag(payload)
-    if not tag or version_key(tag) <= version_key(current_version):
-        return None
-    installer = next((asset for asset in payload.get("assets") or [] if _match_installer(asset)), {})
-    algo = str(installer.get("hash_algo", "") or "").lower()
-    digest = str(installer.get("hash_value", "") or "")
-    path = str(installer.get("path", "") or "")
-    prefix = f"/{repository}/-/releases/download/"
-    if algo != "sha256" or not re.fullmatch(r"[0-9a-fA-F]{64}", digest) or not path.startswith(prefix) or ".." in path:
-        installer = {}
-    name = str(installer.get("name", "")) if installer else ""
-    download_url = MIRROR_HOST + path if installer else ""
-    size = int(installer.get("size_in_byte", 0) or installer.get("size", 0) or 0) if installer else 0
-    github_fallback = (f"https://github.com/{repository}/releases/download/{quote(tag, safe='')}/{quote(name, safe='')}"
-                       if installer else "")
-    return UpdateInfo(tag, _cnb_release_url(repository, tag), download_url, name, size,
-                      digest.lower() if installer else "", "", str(payload.get("body", "") or ""), github_fallback)
+                      installer.get("url", ""), str(payload.get("body", "") or ""))
 
 
 def _retryable(error):
@@ -342,7 +268,7 @@ def _fetch(info, url, temporary, progress):
 
 
 def download_update(info, destination, progress=None):
-    """Download the installer to destination, checking its size and SHA-256. Falls back to mirror/alternate URLs."""
+    """Download the installer to destination, checking its size and SHA-256. Falls back to GitHub's asset API URL."""
     if not info.download_url:
         raise UpdateError(tr("该版本没有可自动安装的") + (tr(" macOS 更新包。") if system.MAC else tr(" Windows 安装包。")))
     if not info.sha256:
@@ -350,11 +276,7 @@ def download_update(info, destination, progress=None):
     destination = Path(destination)
     destination.parent.mkdir(parents=True, exist_ok=True)
     temporary = destination.with_suffix(".download")
-    if info.mirror_url:
-        # Try primary once, then switch to mirror immediately so blocked networks do not wait through 3 retries.
-        urls = [info.download_url, info.mirror_url, *([info.alternate_url] if info.alternate_url else []), info.mirror_url]
-    else:
-        urls = [info.download_url, info.download_url, *([info.alternate_url] if info.alternate_url else []), info.download_url]
+    urls = [info.download_url, info.download_url, *([info.alternate_url] if info.alternate_url else []), info.download_url]
     temporary.unlink(missing_ok=True)  # a leftover from an earlier run is not trusted to resume from
     try:
         return _download_from(info, urls, destination, temporary, progress)
@@ -375,14 +297,11 @@ def _download_from(info, urls, destination, temporary, progress):
         try:
             _fetch(info, url, temporary, progress)
             os.replace(temporary, destination)
-            if url == info.mirror_url:
-                diagnostics.log.info("已通过备用镜像完成更新包下载：%s", info.installer_name or info.version)
             return destination
         except UpdateError:
             raise
         except Exception as exc:
-            # A brand-new release may still be syncing to the mirror; skip a 404 mirror instead of aborting.
-            if isinstance(exc, HTTPError) and (exc.code == 403 or (url == info.mirror_url and exc.code == 404)):
+            if isinstance(exc, HTTPError) and exc.code == 403:
                 diagnostics.log.info("更新下载地址不可用（HTTP %d），继续尝试其他地址。", exc.code)
                 unavailable.add(url)
                 if last is None:

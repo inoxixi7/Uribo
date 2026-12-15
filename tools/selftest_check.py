@@ -6,7 +6,7 @@ import json
 import subprocess
 import sys
 
-BINARY = "dist/ClassicDrop.app/Contents/MacOS/ClassicDrop"
+BINARY = "dist/Uribo.app/Contents/MacOS/Uribo"  # branding.APP_NAME; this script runs without the app on its path
 
 
 def main():

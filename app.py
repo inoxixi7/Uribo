@@ -55,7 +55,8 @@ from transfer import (MANUAL_BACKUP_KEEP, apply_playlist_order, PartialTransfer,
                       export_tracks, format_bytes, has_pending_recovery, library_swap_pending, prune_backups, recover_interrupted,
                       repair_missing_database, scan_device_lyrics, transfer, transfer_with_duplicates,
                       update_device_lyrics)
-from updates import PROJECT_URL, Release, check_for_updates, download_update, issue_url, plain_notes, release_history, version_key
+from branding import APP_NAME, PROJECT_URL, RELEASES_URL, SUPPORT_QR
+from updates import Release, check_for_updates, download_update, issue_url, plain_notes, release_history, version_key
 from version import __version__
 from video_convert import (CLASSIC_VIDEO, DEFAULT_SUBTITLE_FONT, DEFAULT_SUBTITLE_SIZE,
                            DEFAULT_VIDEO_FIT, SUBTITLE_SIZES, VIDEO_FIT_MODES, cleanup_video_cache)
@@ -725,7 +726,7 @@ class App(RatingMixin):
                             if self.transfer_panel.running:
                                 self.transfer_panel.finish(getattr(self, "_panel_error_title", None) or tr("传输未完成"),
                                                            data, ok=False)
-                            self._show_error("ClassicDrop", data)
+                            self._show_error(APP_NAME, data)
             except Empty:
                 pass
             self._tick_player()
@@ -3294,7 +3295,7 @@ class App(RatingMixin):
                          command=lambda: self.window.after(20, self.open_settings))
         menu.add_command(label=tr("检查更新"), command=lambda: self.check_updates(asked=True))
         menu.add_command(label=tr("使用说明"), command=lambda: messagebox.showinfo(
-            "ClassicDrop " + __version__, dialogs.help_text(BACKUPS), parent=self.window))
+            f"{APP_NAME} {__version__}", dialogs.help_text(BACKUPS), parent=self.window))
         menu.tk_popup(self.tools_button.winfo_rootx(), self.tools_button.winfo_rooty() + self.tools_button.winfo_height())
 
     def rebuild_shuffle(self):
@@ -3538,7 +3539,7 @@ class App(RatingMixin):
             return
         self.support_dialog = dialogs.open_support_dialog(
             self.window, self.px,
-            qr_path=_asset_path("assets", "support_qr.png"),
+            qr_path=_asset_path(*SUPPORT_QR),
             on_close=self.close_support,
         )
 
@@ -3585,9 +3586,9 @@ class App(RatingMixin):
             return
         px = self.px
         dialog, notes, state_label, buttons = dialogs.create_text_dialog(
-            self.window, px, title=tr("版本与更新"), height=17, heading="ClassicDrop " + __version__,
+            self.window, px, title=tr("版本与更新"), height=17, heading=f"{APP_NAME} {__version__}",
             link_text=tr("在 GitHub 上查看全部版本"),
-            on_link=lambda: webbrowser.open(PROJECT_URL + "/releases", new=2),
+            on_link=lambda: webbrowser.open(RELEASES_URL, new=2),
             on_close=self.close_versions)
         self.update_dialog, self.version_notes, self.version_state, self.version_buttons = (
             dialog, notes, state_label, buttons)
@@ -3667,7 +3668,7 @@ class App(RatingMixin):
         info = self.latest_update
         if not info or not self._can_update_now():
             return
-        destination = Path(tempfile.gettempdir()) / "ClassicDrop" / "updates" / info.installer_name
+        destination = Path(tempfile.gettempdir()) / APP_NAME / "updates" / info.installer_name
         def work(report):
             shown = [-1]
             def progress(done, total):
@@ -3929,7 +3930,7 @@ def main():
     if system.WINDOWS:
         ctypes.windll.user32.SetProcessDPIAware()
     diagnostics.setup()
-    diagnostics.log.info("ClassicDrop %s 启动 · %s · 架构 %s", __version__, system.os_label(), cpuarch.describe())
+    diagnostics.log.info(APP_NAME + " %s 启动 · %s · 架构 %s", __version__, system.os_label(), cpuarch.describe())
     window = theme.create_root_window()
     app = App(window, browse="album", settings=SETTINGS, check_updates=True, watch_devices=True)
     if system.MAC:

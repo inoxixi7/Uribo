@@ -10,6 +10,7 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
+import branding
 import diagnostics
 from version import __version__
 
@@ -78,7 +79,7 @@ class DiagnosticsTests(unittest.TestCase):
         except RuntimeError as exc:
             diagnostics.remember("出错了", exc)
         text = diagnostics.report("iPod classic（第 7 代）")
-        self.assertIn("ClassicDrop：v" + __version__, text)
+        self.assertIn(f"{branding.APP_NAME}：v{__version__}", text)
         self.assertIn("macOS" if system.MAC else "Windows", text)
         self.assertIn("iPod classic（第 7 代）", text)
         self.assertIn("出错了", text)
@@ -90,7 +91,7 @@ class DiagnosticsTests(unittest.TestCase):
 
     def test_report_works_without_a_log_or_error(self):
         text = diagnostics.report()
-        self.assertIn("ClassicDrop：v" + __version__, text)
+        self.assertIn(f"{branding.APP_NAME}：v{__version__}", text)
         self.assertIn("未连接", text)
         self.assertIn("本次运行没有报错", text)
         self.assertIn("最近的日志", text)

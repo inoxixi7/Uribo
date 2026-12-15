@@ -113,6 +113,10 @@ def main(out_dir):
         pump(window)
         dialog_shot("feedback_dialog", "feedback.png")
 
+        ui.open_support()
+        pump(window)
+        dialog_shot("support_dialog", "support.png")
+
         ui.action_menu(window.winfo_rootx() + 400, window.winfo_rooty() + 200)
         pump(window, 0.4)
         capture(window, window, "context-menu.png", out)

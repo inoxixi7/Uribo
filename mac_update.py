@@ -12,6 +12,7 @@ import subprocess
 import sys
 import tempfile
 from i18n import tr
+import branding
 
 
 def running_bundle(exe=None):
@@ -56,7 +57,7 @@ def stage_update(dmg, bundle, version, report=lambda _: None):
     work = Path(tempfile.mkdtemp(prefix="classicdrop-update-"))
     mount = work / "mnt"
     mount.mkdir()
-    staged = bundle.parent / ".ClassicDrop-update.app"
+    staged = bundle.parent / f".{branding.APP_NAME}-update.app"
     try:
         report(tr("正在装载更新包…"))
         _run(["hdiutil", "attach", "-nobrowse", "-readonly", "-noautoopen",
@@ -64,7 +65,7 @@ def stage_update(dmg, bundle, version, report=lambda _: None):
         try:
             shutil.rmtree(staged, ignore_errors=True)
             report(tr("正在准备新版本…"))
-            _run(["ditto", str(mount / "ClassicDrop.app"), str(staged)])
+            _run(["ditto", str(mount / f"{branding.APP_NAME}.app"), str(staged)])
         finally:
             detach = subprocess.run(["hdiutil", "detach", str(mount)], capture_output=True)
             if detach.returncode:

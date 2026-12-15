@@ -10,17 +10,18 @@ import unittest
 from unittest.mock import patch
 
 os.environ.setdefault("CLASSICDROP_LANGUAGE", "zh")
+import branding
 import system
 import app
 from updates import PROJECT_URL, Release, UpdateError, UpdateInfo
 from version import __version__
 
-PAGE = "https://github.com/pretenderlu/ClassicDrop/releases/"
+PAGE = branding.RELEASES_URL + "/"
 OFFER_BUTTON = "下载并安装 v9.9.9"
 PAGE_BUTTON = "打开下载页" if system.MAC else "打开发布页"
 NEWER = UpdateInfo("v9.9.9", PAGE + "v9.9.9",
                    "https://example.invalid/m.dmg" if system.MAC else "https://example.invalid/setup.exe",
-                   "ClassicDrop-macOS-arm64-v9.9.9.dmg" if system.MAC else "ClassicDropSetup-v9.9.9.exe", 100,
+                   f"{branding.MAC_DMG_PREFIX}-arm64-v9.9.9.dmg" if system.MAC else f"{branding.INSTALLER_PREFIX}-v9.9.9.exe", 100,
                    "a" * 64, "", "- 新增 **A**\n- 修复 B")
 HISTORY = (Release("v9.9.9", PAGE + "v9.9.9", "2026-12-01", "· 新增 A\n· 修复 B"),
            Release("v" + __version__, PAGE + "current", "2026-11-25", "· 这一版的内容"),
@@ -120,14 +121,14 @@ class UpdateInterfaceTests(unittest.TestCase):
             ui.github_link.event_generate("<Button-1>")
             self.window.update()
         opened.assert_called_once_with(PROJECT_URL, new=2)
-        self.assertEqual(PROJECT_URL, "https://github.com/pretenderlu/ClassicDrop")
+        self.assertEqual(PROJECT_URL, "https://github.com/inoxixi7/ClassicDrop")
         self.assertEqual(ui.feedback_link["text"], "反馈")
         with patch.object(app.webbrowser, "open") as opened:
             ui.feedback_link.event_generate("<Button-1>")
             self.window.update()
             dialog, = self.dialogs()
             self.assertEqual(dialog.title(), "反馈问题")
-            self.assertIn("ClassicDrop：v" + __version__, ui.feedback_text.get("1.0", "end"))
+            self.assertIn(f"{branding.APP_NAME}：v{__version__}", ui.feedback_text.get("1.0", "end"))
             opened.assert_not_called()
             copy = next(b for b in ui.feedback_buttons.winfo_children() if b["text"] == "复制并打开 GitHub")
             copy.invoke()
@@ -135,10 +136,10 @@ class UpdateInterfaceTests(unittest.TestCase):
         url = opened.call_args.args[0]
         self.assertTrue(url.startswith(PROJECT_URL + "/issues/new?body="))
         body = parse_qs(urlsplit(url).query)["body"][0]
-        self.assertIn("ClassicDrop：v" + __version__, body)
+        self.assertIn(f"{branding.APP_NAME}：v{__version__}", body)
         self.assertIn("Windows" if system.WINDOWS else "macOS", body)
         copied = self.window.clipboard_get()
-        self.assertIn("ClassicDrop：v" + __version__, copied)
+        self.assertIn(f"{branding.APP_NAME}：v{__version__}", copied)
         self.assertIn("最近的日志", copied)
         self.assertEqual(self.dialogs(), [])
 
@@ -233,7 +234,7 @@ class UpdateInterfaceTests(unittest.TestCase):
             self.button(OFFER_BUTTON).invoke()
             self.assertEqual(self.dialogs(), [])
             self.settle(lambda: closed.called)
-        target = self.site / "ClassicDrop" / "updates" / "ClassicDropSetup-v9.9.9.exe"
+        target = self.site / branding.APP_NAME / "updates" / f"{branding.INSTALLER_PREFIX}-v9.9.9.exe"
         self.assertEqual(fetched.call_args.args[:2], (NEWER, target))
         self.assertEqual((reports, target.read_bytes()), ([True] * 4, b"setup"))
         started.assert_called_once_with([str(target), "/VERYSILENT", "/NORESTART", "/SUPPRESSMSGBOXES"], cwd=target.parent)

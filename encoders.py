@@ -18,6 +18,7 @@ from urllib.request import Request, urlopen
 
 from imageio_ffmpeg import get_ffmpeg_exe
 
+import branding
 import system
 from progress import share
 from version import __version__
@@ -208,7 +209,7 @@ def pipe_encode(exe, env, tool_args, decode_args, raw_format, destination, timeo
 
 def _download(url, destination, report):
     import updates
-    request = Request(url, headers={"User-Agent": f"ClassicDrop/{__version__}"})
+    request = Request(url, headers={"User-Agent": f"{branding.APP_NAME}/{__version__}"})
     with urlopen(request, timeout=30, context=updates._ssl_context()) as reply:
         total = int(reply.headers.get("Content-Length", 0) or 0)
         done = shown = 0
