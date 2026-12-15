@@ -605,10 +605,10 @@ class BackupRetentionAndUnverifiedGateTests(unittest.TestCase):
         )
         ui.render()
         window.update_idletasks()
-        col_w = int(ui.nav.column("count", "width"))
-        needed_w = ui._nav_count_font.measure("12777") + ui.px(12)
-        self.assertGreaterEqual(col_w, needed_w)
-        self.assertEqual(str(ui.nav.item("0", "values")[0]), "12777")
+        # The count is written out whole, with a thousands separator, beside the iPod's 音乐.
+        shown = ui.sidebar.texts()
+        self.assertIn("12,777", shown)
+        self.assertEqual(shown[shown.index("12,777") - 1], "音乐")
 
     def test_destroy_cancels_app_polling_timers(self):
         window = app.TkinterDnD.Tk()
@@ -668,7 +668,7 @@ class BackupRetentionAndUnverifiedGateTests(unittest.TestCase):
             plan.parent.mkdir(parents=True)
             with patch.object(app.tk.Menu, "tk_popup", autospec=True) as popup:
                 def state(label):
-                    ui.tools_button.invoke()
+                    ui.more_button.invoke()  # the iPod page's ⋯ menu
                     return popup.call_args.args[0].entrycget(label, "state")
                 self.assertEqual(state("恢复中断操作"), "disabled")
                 plan.write_text("{}", encoding="utf8")

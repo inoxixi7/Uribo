@@ -23,7 +23,7 @@ import system
 import theme
 
 MODES = (("albums", "专辑"), ("artists", "艺人"), ("songs", "歌曲"), ("playlists", "歌单"))
-CARD, COVER, GAP = 172, 152, 22
+CARD, COVER, GAP = 160, 140, 22
 
 
 def _clock(seconds):
@@ -94,17 +94,13 @@ def _font_files():
 
 
 class LocalLibraryPanel(tk.Frame):
-    def __init__(self, master, px, *, store, on_send, on_queue, on_status, on_changed=None, segments=True,
-                 actions_parent=None):
+    def __init__(self, master, px, *, store, on_send, on_queue, on_status, on_changed=None):
         """on_send(name, paths) sends paths (in order) to the iPod as playlist name, or as loose songs when name
         is None; on_queue(paths) puts songs in the import preview; on_status(text) shows a line in the status bar.
-        segments=False leaves out the 专辑 · 艺人 · 歌曲 · 歌单 chips, for a window that picks the mode itself;
-        actions_parent then holds 重新扫描 and 音乐文件夹 (self.action_bar, for the window to show and hide)."""
+        The window shows the page title, the 专辑 / 艺人 / 歌曲 choice (set_mode) and the ⋯ menu (fill_menu)."""
         super().__init__(master, bg=theme.SURFACE)
         self.px = px
         self.store = store
-        self.with_segments = segments
-        self.actions_parent = actions_parent
         self.on_send, self.on_queue, self.on_status, self.on_changed = on_send, on_queue, on_status, on_changed
         self.library = local_library.LocalLibrary.load(store) if store else local_library.LocalLibrary()
         self.mode = "albums"
@@ -133,22 +129,7 @@ class LocalLibraryPanel(tk.Frame):
         px = self.px
         self.columnconfigure(0, weight=1)
         self.rowconfigure(1, weight=1)
-        bar = self.action_bar = tk.Frame(self.actions_parent or self, bg=theme.SURFACE)
-        if self.actions_parent is None:
-            bar.grid(row=0, sticky="ew", pady=px(14, 12))
-        else:
-            self.rowconfigure(0, minsize=px(14))  # the gap under the window's heading
-        segments = tk.Frame(bar, bg=theme.SURFACE)
-        segments.pack(side="left")
-        self.segment_buttons = {}
-        for mode, label in MODES if self.with_segments else ():
-            button = ttk.Button(segments, text=tr(label), style="Chip.TButton", command=lambda m=mode: self.set_mode(m))
-            button.pack(side="left", padx=px(0, 6))
-            self.segment_buttons[mode] = button
-        self.folders_button = ttk.Button(bar, text=tr("音乐文件夹 ▾"), command=self.folders_menu)
-        self.folders_button.pack(side="right")
-        self.scan_button = ttk.Button(bar, text=tr("重新扫描"), command=self.rescan)
-        self.scan_button.pack(side="right", padx=px(0, 6))
+        self.rowconfigure(0, minsize=px(14))  # the gap under the window's heading
         self.body = tk.Frame(self, bg=theme.SURFACE)
         self.body.grid(row=1, sticky="nsew")
         self.body.columnconfigure(0, weight=1)
@@ -174,7 +155,7 @@ class LocalLibraryPanel(tk.Frame):
         self.side_pane.grid_propagate(False)
         self.side_pane.columnconfigure(0, weight=1)
         self.side_pane.rowconfigure(0, weight=1)
-        tk.Frame(self.side_pane, bg=theme.LINE, width=1).grid(row=0, column=2, rowspan=2, sticky="ns")
+        tk.Frame(self.side_pane, bg=theme.LINE, width=1).grid(row=0, column=2, sticky="ns")
         self.side = ttk.Treeview(self.side_pane, style="Pane.Treeview", show="tree", selectmode="browse",
                                  columns=("count",))
         self.side.column("#0", stretch=True)
@@ -186,13 +167,6 @@ class LocalLibraryPanel(tk.Frame):
                                     command=self.side.yview)
         side_scroll.grid(row=0, column=1, sticky="ns")
         self.side.configure(yscrollcommand=side_scroll.set)
-        self.side_actions = tk.Frame(self.side_pane, bg=theme.SURFACE)
-        self.side_actions.grid(row=1, columnspan=2, sticky="ew", padx=px(0, 14), pady=px(0, 2))
-        self.side_actions.columnconfigure((0, 1), weight=1)
-        ttk.Button(self.side_actions, text=tr("＋ 新建歌单"), command=self.new_playlist).grid(
-            row=0, column=0, sticky="ew", padx=px(0, 3))
-        ttk.Button(self.side_actions, text=tr("导入文件"), command=self.import_playlist).grid(
-            row=0, column=1, sticky="ew", padx=px(3, 0))
 
         detail = self.detail = tk.Frame(self.list_box, bg=theme.SURFACE)
         detail.grid(row=0, column=1, sticky="nsew")
@@ -230,7 +204,7 @@ class LocalLibraryPanel(tk.Frame):
         self.tree = ttk.Treeview(table, columns=("n", "title", "artist", "album", "time"), show="headings",
                                  selectmode="extended")
         for column, label, width, anchor, stretch in (("n", "#", 40, "e", False), ("title", tr("歌名"), 200, "w", True),
-                                                      ("artist", tr("歌手"), 120, "w", True),
+                                                      ("artist", tr("艺人"), 120, "w", True),
                                                       ("album", tr("专辑"), 130, "w", True),
                                                       ("time", tr("时长"), 58, "e", False)):
             self.tree.heading(column, text=label, anchor=anchor)
@@ -259,7 +233,7 @@ class LocalLibraryPanel(tk.Frame):
         buttons = tk.Frame(card, bg=theme.CARD)
         buttons.pack(anchor="w")
         ttk.Button(buttons, text=tr("＋ 添加音乐文件夹"), style="Accent.TButton", command=self.add_folder).pack(side="left")
-        ttk.Button(buttons, text=tr("导入播放列表文件"), command=self.import_playlist).pack(side="left", padx=px(8, 0))
+        ttk.Button(buttons, text=tr("导入歌单文件"), command=self.import_playlist).pack(side="left", padx=px(8, 0))
 
     # --- lifecycle ------------------------------------------------------------------------------------
 
@@ -288,19 +262,23 @@ class LocalLibraryPanel(tk.Frame):
             self.on_changed()
 
     def counter(self):
-        """What the current page lists, counted: albums, artists, songs or playlists."""
-        if self.mode == "albums":  # inside an album too: the page title stays 专辑; its songs are in the detail
-            return tr("{n} 张专辑", n=len(self.library.albums()))
+        """What the page lists, counted, beside its title: 28 张专辑 · 342 首, or a playlist's songs."""
+        songs = tr("{n} 首", n=f"{len(self.library.tracks):,}")
+        if self.mode == "albums":  # inside an album too: the page stays 音乐 · 专辑; its songs are in the detail
+            return tr("{n} 张专辑", n=f"{len(self.library.albums()):,}") + " · " + songs
         if self.mode == "artists":
-            return tr("{n} 位艺人", n=len(self.library.artists()))
+            return tr("{n} 位艺人", n=f"{len(self.library.artists()):,}") + " · " + songs
         if self.mode == "playlists":
-            return tr("{n} 个歌单", n=len(self.library.playlists))
-        return tr("{n} 首", n=len(self.library.tracks))
+            playlist = self.library.playlist(self.playlist_uid) if self.playlist_uid else None
+            return tr("{n} 首", n=f"{len(playlist.paths):,}") if playlist else ""
+        return songs
 
-    def counts(self):
-        """{mode: count} for a sidebar: songs and playlists (albums and artists would mean grouping every time)."""
-        return {"albums": "", "artists": "", "songs": len(self.library.tracks) or "",
-                "playlists": len(self.library.playlists) or ""}
+    def title(self):
+        """The page title: 音乐, or the open playlist's name."""
+        if self.mode == "playlists":
+            playlist = self.library.playlist(self.playlist_uid) if self.playlist_uid else None
+            return playlist.name if playlist else tr("歌单")
+        return tr("音乐")
 
     def set_query(self, query):
         if query != self.query:
@@ -324,9 +302,13 @@ class LocalLibraryPanel(tk.Frame):
             self.mode, self.album = mode, None
             self.refresh()
 
+    def open_playlist(self, uid):
+        """Show one of this computer's playlists (chosen in the window's sidebar)."""
+        if (self.mode, self.playlist_uid, self.album) != ("playlists", uid, None):
+            self.mode, self.playlist_uid, self.album = "playlists", uid, None
+            self.refresh()
+
     def refresh(self):
-        for mode, button in self.segment_buttons.items():
-            button.configure(style="ChipOn.TButton" if mode == self.mode else "Chip.TButton")
         for frame in (self.grid_box, self.list_box, self.empty):
             frame.grid_remove()
         if not self.library.roots and not self.library.playlists and self.mode != "playlists":
@@ -342,9 +324,6 @@ class LocalLibraryPanel(tk.Frame):
         self._buttons()
 
     def _buttons(self):
-        state = "disabled" if self.busy or self.scanning is not None else "normal"
-        self.scan_button.configure(state=state if self.library.roots else "disabled",
-                                   text=tr("扫描中…") if self.scanning is not None else tr("重新扫描"))
         has_rows = bool(self.tree.get_children())
         self.send_button.configure(state="disabled" if self.busy or not has_rows else "normal")
         self.add_button.configure(state="normal" if has_rows else "disabled")
@@ -361,8 +340,10 @@ class LocalLibraryPanel(tk.Frame):
         self.cover_wanted.clear()
         albums = self.library.albums(self.query)
         width = max(canvas.winfo_width(), px(CARD))
-        card, gap = px(CARD), px(GAP)
+        card, gap = px(COVER), px(GAP)
         columns = max(1, (width + gap) // (card + gap))
+        # The columns span the whole width: the room left over goes into the gaps between them.
+        step = (width - card) / (columns - 1) if columns > 1 else card + gap
         self.cards = []
         if not albums:
             canvas.create_text(width // 2, px(120), text=tr("没有找到专辑。") if self.query else tr("文件夹里还没有扫描到音乐。"),
@@ -376,7 +357,7 @@ class LocalLibraryPanel(tk.Frame):
         row_height = cover + px(62)
         for index, album in enumerate(albums):
             r, c = divmod(index, columns)
-            x, y = c * (card + gap), r * row_height
+            x, y = round(c * step), r * row_height
             tag = f"card{index}"
             image = self.covers.get(album.key)
             canvas.create_image(x, y, anchor="nw", image=image or self._blank(album.title), tags=(tag, f"img{index}"))
@@ -491,8 +472,6 @@ class LocalLibraryPanel(tk.Frame):
             return
         if self.mode == "artists":
             self.artist = chosen[0][2:]
-        elif self.mode == "playlists":
-            self.playlist_uid = chosen[0][2:]
         self._fill_detail(keep_side=True)
 
     def _fill_side(self):
@@ -508,31 +487,24 @@ class LocalLibraryPanel(tk.Frame):
             if self.artist is not None:
                 side.selection_set("a:" + self.artist)
                 side.see("a:" + self.artist)
-        else:
-            uids = [p.uid for p in self.library.playlists]
-            if self.playlist_uid not in uids:
-                self.playlist_uid = uids[0] if uids else None
-            for playlist in self.library.playlists:
-                side.insert("", "end", iid="p:" + playlist.uid, text=playlist.name, values=(len(playlist.paths),))
-            if self.playlist_uid is not None:
-                side.selection_set("p:" + self.playlist_uid)
-                side.see("p:" + self.playlist_uid)
 
     def _fill_detail(self, keep_side=False):
         px = self.px
-        with_side = self.mode in ("artists", "playlists") and self.album is None
+        # Artists are listed beside their songs; playlists are listed in the window's sidebar.
+        with_side = self.mode == "artists" and self.album is None
         if with_side:
             self.side_pane.grid(row=0, column=0, sticky="nsew", padx=px(0, 16))
-            if self.mode == "playlists":
-                self.side_actions.grid()
-            else:
-                self.side_actions.grid_remove()
             if not keep_side:
                 self._fill_side()
         else:
             self.side_pane.grid_remove()
         for widget in (self.back_button, self.list_tools):
             widget.pack_forget()
+        # The page title already names a playlist and the list of all songs; an album and an artist are named here.
+        if self.album is not None or self.mode == "artists":
+            self.head_title.grid()
+        else:
+            self.head_title.grid_remove()
         self.head_cover.configure(image="")
         self.head_cover.grid_remove()
         playlist = None
@@ -556,6 +528,9 @@ class LocalLibraryPanel(tk.Frame):
             albums = len({t.album_key for t in songs})
             self.head_detail.configure(text=tr("{a} 张专辑 · {n} 首", a=albums, n=len(songs)) if songs else "")
         elif self.mode == "playlists":
+            uids = [p.uid for p in self.library.playlists]
+            if self.playlist_uid not in uids:
+                self.playlist_uid = uids[0] if uids else None
             playlist = self.library.playlist(self.playlist_uid) if self.playlist_uid else None
             self.head_kicker.configure(text=tr("本机歌单"))
             self.head_title.configure(text=playlist.name if playlist else tr("还没有歌单"))
@@ -575,12 +550,12 @@ class LocalLibraryPanel(tk.Frame):
                 self.head_detail.configure(text=" · ".join(detail))
                 self.list_tools.pack(side="left", padx=px(14, 0))
             else:
-                self.head_detail.configure(text=tr("点左下角「新建歌单」，或导入 .m3u / .m3u8 文件。"))
+                self.head_detail.configure(text=tr("在左边点「＋ 新建歌单」，或从「⋯」导入 .m3u / .m3u8 文件。"))
         else:
             songs = self.library.songs(self.query)
             self.head_kicker.configure(text=tr("歌曲"))
             self.head_title.configure(text=tr("全部歌曲"))
-            self.head_detail.configure(text=tr("{n} 首", n=len(songs)))
+            self.head_detail.configure(text="")  # the count is beside the page title
         words = self.query.casefold().split()
         selected = set(self.tree.selection())
         self.tree.delete(*self.tree.get_children())
@@ -656,7 +631,7 @@ class LocalLibraryPanel(tk.Frame):
             add.add_separator()
         add.add_command(label=tr("新建歌单…"), command=lambda: self.new_playlist(paths))
         menu.add_cascade(label=tr("加入歌单"), menu=add)
-        menu.add_command(label=tr("传入 iPod…"), command=lambda: self.on_send(None, paths),
+        menu.add_command(label=tr("传到 iPod…"), command=lambda: self.on_send(None, paths),
                          state="disabled" if self.busy else "normal")
         if self.mode == "playlists" and self.album is None:
             menu.add_separator()
@@ -682,14 +657,14 @@ class LocalLibraryPanel(tk.Frame):
         self.refresh()
 
     def import_playlist(self):
-        path = filedialog.askopenfilename(parent=self, title=tr("选择电脑上的播放列表文件"),
+        path = filedialog.askopenfilename(parent=self, title=tr("选择电脑上的歌单文件"),
                                           filetypes=tr_types(PLAYLIST_TYPES))
         if not path:
             return
         try:
             playlist, missing = self.library.import_playlist_file(path)
         except (OSError, ValueError) as exc:
-            messagebox.showerror(tr("导入播放列表"), diagnostics.friendly_error(exc), parent=self)
+            messagebox.showerror(tr("导入歌单"), diagnostics.friendly_error(exc), parent=self)
             return
         self.save()
         note = tr("，{n} 项在这台电脑上找不到，已跳过", n=len(missing)) if missing else ""
@@ -749,7 +724,7 @@ class LocalLibraryPanel(tk.Frame):
             return
         path = filedialog.asksaveasfilename(parent=self, title=tr("导出歌单"), defaultextension=".m3u8",
                                             initialfile=playlist.name + ".m3u8",
-                                            filetypes=[(tr("M3U8 播放列表"), "*.m3u8")])
+                                            filetypes=[(tr("M3U8 歌单"), "*.m3u8")])
         if path:
             try:
                 self.library.export_playlist(playlist.uid, path)
@@ -760,19 +735,22 @@ class LocalLibraryPanel(tk.Frame):
 
     # --- folders and scanning -------------------------------------------------------------------------
 
-    def folders_menu(self):
-        menu = tk.Menu(self, tearoff=False)
+    def fill_menu(self, menu):
+        """The page's ⋯ menu: the music folders, 重新扫描 and importing a playlist file."""
+        idle = not self.busy and self.scanning is None
         menu.add_command(label=tr("添加音乐文件夹…"), command=self.add_folder)
         if self.library.roots:
+            opened = tk.Menu(menu, tearoff=False)
             remove = tk.Menu(menu, tearoff=False)
             for root in self.library.roots:
+                opened.add_command(label=root, command=lambda r=root: system.open_folder(local_library.Path(r)))
                 remove.add_command(label=root, command=lambda r=root: self.remove_folder(r))
+            menu.add_cascade(label=tr("打开音乐文件夹"), menu=opened)
             menu.add_cascade(label=tr("移除文件夹"), menu=remove)
-            menu.add_separator()
-            for root in self.library.roots:
-                menu.add_command(label=root, command=lambda r=root: system.open_folder(local_library.Path(r)))
-        button = self.folders_button
-        menu.tk_popup(button.winfo_rootx(), button.winfo_rooty() + button.winfo_height())
+        menu.add_command(label=tr("扫描中…") if self.scanning is not None else tr("重新扫描"), command=self.rescan,
+                         state="normal" if idle and self.library.roots else "disabled")
+        menu.add_separator()
+        menu.add_command(label=tr("导入歌单文件…"), command=self.import_playlist)
 
     def add_folder(self):
         folder = filedialog.askdirectory(parent=self, title=tr("选择存放音乐的文件夹（包含子文件夹）"), mustexist=True)

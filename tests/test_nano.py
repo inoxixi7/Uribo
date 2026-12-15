@@ -212,7 +212,9 @@ class NanoLibraryTests(unittest.TestCase):
         with patch.object(app, "BACKUPS", self.backups):
             ui.load(self.root)
             settle()
-            self.assertEqual((ui.device_model["text"], ui.device_badge["text"]), ("nano 第 4 代 · 紫色\n尚未真机验证", "可写入"))
+            card = ui.sidebar.device
+            self.assertEqual((card["model"].split(" · ")[:2], card["note"], card["readonly"]),
+                             (["nano 第 4 代", "紫色"], "尚未真机验证", False))
             self.assertIn(("Purple", "nano4"), ui.players)
             self.assertIn("iPod nano", ui.status.get())
             self.assertIn("尚未经真机验证", ui.status.get())

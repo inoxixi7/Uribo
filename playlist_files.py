@@ -14,7 +14,7 @@ from urllib.parse import unquote, urlparse
 from i18n import tr
 
 PLAYLIST_SUFFIXES = (".m3u", ".m3u8", ".pls")
-PLAYLIST_TYPES = [("播放列表", " ".join("*" + s for s in PLAYLIST_SUFFIXES))]
+PLAYLIST_TYPES = [("歌单", " ".join("*" + s for s in PLAYLIST_SUFFIXES))]
 MAX_PLAYLIST_BYTES = 8 * 1024 * 1024
 _ENCODINGS = ("utf-8-sig", "gb18030", "cp1252")
 
@@ -93,9 +93,9 @@ def read_playlist(path):
     path = Path(path)
     suffix = path.suffix.lower()
     if suffix not in PLAYLIST_SUFFIXES:
-        raise ValueError(tr("只支持 .m3u、.m3u8 和 .pls 播放列表文件。"))
+        raise ValueError(tr("只支持 .m3u、.m3u8 和 .pls 歌单文件。"))
     if path.stat().st_size > MAX_PLAYLIST_BYTES:
-        raise ValueError(tr("播放列表文件过大，无法读取。"))
+        raise ValueError(tr("歌单文件过大，无法读取。"))
     title, lines = _locations(_decode(path.read_bytes(), suffix), suffix)
     base = path.parent
     entries, missing = [], []
@@ -110,7 +110,7 @@ def read_playlist(path):
                 break
         else:
             missing.append(raw)
-    name = (title or path.stem).strip() or tr("导入的播放列表")
+    name = (title or path.stem).strip() or tr("导入的歌单")
     return PlaylistFile(name=name[:128], entries=tuple(entries), missing=tuple(missing))
 
 

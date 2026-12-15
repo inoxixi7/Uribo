@@ -53,7 +53,7 @@ class LocalTrack:
 
     @property
     def shown_artist(self):
-        return self.artist or self.album_artist or tr("未知歌手")
+        return self.artist or self.album_artist or tr("未知艺人")
 
     @property
     def shown_album(self):
@@ -164,7 +164,7 @@ class LocalLibrary:
         for key, tracks in groups.items():
             tracks.sort(key=lambda t: (t.disc or 1, t.track or 9999, t.title.casefold(), t.path))
             first = tracks[0]
-            album = LocalAlbum(key, first.shown_album, first.album_artist or first.artist or tr("未知歌手"),
+            album = LocalAlbum(key, first.shown_album, first.album_artist or first.artist or tr("未知艺人"),
                                next((t.year for t in tracks if t.year), ""), tuple(tracks))
             if artist is not None and artist.casefold() not in {
                     (t.album_artist or t.artist or "").casefold() for t in tracks} | {
@@ -180,7 +180,7 @@ class LocalLibrary:
         words = query.casefold().split()
         counts = {}
         for track in self.tracks.values():
-            name = track.album_artist or track.artist or tr("未知歌手")
+            name = track.album_artist or track.artist or tr("未知艺人")
             if words and not all(w in name.casefold() for w in words):
                 continue
             counts[name] = counts.get(name, 0) + 1
@@ -189,7 +189,7 @@ class LocalLibrary:
     def artist_songs(self, artist):
         name = artist.casefold()
         return sorted((t for t in self.tracks.values()
-                       if (t.album_artist or t.artist or tr("未知歌手")).casefold() == name),
+                       if (t.album_artist or t.artist or tr("未知艺人")).casefold() == name),
                       key=lambda t: (t.album.casefold(), t.disc or 1, t.track or 9999, t.title.casefold()))
 
     # --- playlists -------------------------------------------------------------------------------------

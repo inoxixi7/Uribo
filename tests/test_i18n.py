@@ -111,6 +111,8 @@ def texts(widget):
     if widget.winfo_class() == "TCombobox":
         found.extend(str(v) for v in widget.cget("values"))
         found.append(widget.get())
+    if widget.winfo_class() == "Canvas" and type(widget.master).__name__ == "Sidebar":  # it draws its rows
+        found.extend(str(widget.itemcget(item, "text")) for item in widget.find_all() if widget.type(item) == "text")
     if widget.winfo_class() == "Treeview":
         for column in ("#0", *widget.cget("columns")):
             found.append(str(widget.heading(column, "text")))
@@ -181,6 +183,7 @@ class EnglishWindows(unittest.TestCase):
         popped = []
         with patch.object(tk.Menu, "tk_popup", lambda menu, *a: popped.append(menu)):
             ui.tools_menu()
+            ui.page_menu()
             ui.tree.selection_set(ui.tree.get_children()[:1])
             ui.action_menu(0, 0)
         for menu in popped:
@@ -277,14 +280,14 @@ class EnglishWindows(unittest.TestCase):
         i18n.use("zh")
         ui.language = "zh"
         ui._rebuild()
-        self.assertIn("所有歌曲", " ".join(texts(self.window)))
+        self.assertIn("iPod 上的音乐", " ".join(texts(self.window)))
         ui.set_language("en", from_dialog=True)
         for _ in range(10):
             self.window.after(30)
             self.window.update()
         self.assertEqual((ui.language, i18n.current()), ("en", "en"))
         shown = " ".join(texts(self.window))
-        self.assertIn("All Songs", shown)
+        self.assertIn("Music on iPod", shown)
         self.assertNotIn("所有歌曲", shown)
 
 

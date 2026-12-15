@@ -96,14 +96,14 @@ class ListeningTests(unittest.TestCase):
         with patch.object(app, "BACKUPS", self.site / "backups"):
             ui.load(self.root)
             settle()
-            self.assertEqual([ui.tree.heading(c, "text") for c in ui.tree["columns"]], ["歌名", "歌手", "专辑", "评级", "播放", "时长"])
+            self.assertEqual([ui.tree.heading(c, "text") for c in ui.tree["columns"]], ["歌名", "艺人", "专辑", "评级", "播放", "时长"])
             self.assertEqual(rows(), [("★★★★★", "3"), ("", ""), ("★★½", "12")])
             ui.search.set("12")
             ui.render()
             self.assertEqual(rows(), [])
             ui.search.set("")
             ui.set_browse("album")
-            self.assertEqual([ui.tree.heading(c, "text") for c in ui.tree["columns"]], ["#", "歌名", "歌手", "评级", "播放", "时长"])
+            self.assertEqual([ui.tree.heading(c, "text") for c in ui.tree["columns"]], ["#", "歌名", "艺人", "评级", "播放", "时长"])
             self.assertIn(("★★★★★", "3"), rows())
             ui.view = "queue"
             ui.render()

@@ -141,7 +141,7 @@ class BrowseTests(unittest.TestCase):
         self.assertTrue(ui.group_pane.winfo_ismapped() and ui.flow.winfo_ismapped())
         self.assertEqual((ui.group_keys, ui.album, self.flow()), (["乙", "甲"], "乙", (["乙", "甲"], "乙")))
         self.assertIn("歌手甲 · 2 首", ui.groups.item(ui.groups.get_children()[1], "text"))
-        self.assertEqual((self.titles(), ui.counter["text"]), (["三"], "1 / 3 首"))
+        self.assertEqual((self.titles(), ui.counter["text"]), (["三"], "2 张专辑 · 3 首"))  # the page, not the album
         self.pick("甲")
         self.assertEqual((self.titles(), self.flow()[1]), (["一", "二"], "甲"))
         ui.flow.step(-1)
@@ -172,7 +172,7 @@ class BrowseTests(unittest.TestCase):
         ui.view = "queue"
         ui.render()
         self.window.update()
-        self.assertFalse(ui.browse_bar.winfo_ismapped() or ui.flow.winfo_ismapped())
+        self.assertFalse(ui.segments.winfo_ismapped() or ui.flow.winfo_ismapped())
 
     def test_playlist_reordering_waits_for_the_whole_list(self):
         ui = self.ui
@@ -190,8 +190,7 @@ class BrowseTests(unittest.TestCase):
         self.assertEqual([str(buttons[name]["state"]) for name in ("上移", "下移")], ["normal", "normal"])
         ui.set_browse("artist")
         self.pick("歌手甲")
-        ui.view = "library"
-        ui.navigate(None)
+        ui.choose_place(("ipod", "library"))  # another page: the chosen artist and album start over
         self.assertEqual((ui.group, ui.album), (None, "乙"))
 
     def test_settings_window_saves_every_default_and_survives_a_theme_change(self):

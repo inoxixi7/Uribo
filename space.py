@@ -136,7 +136,7 @@ def ipod_full_message(device_root, *, needed=None, done=None):
 def backup_full_message(backups):
     free = free_space(backups)
     left = tr("，只剩 {value}", value=human(free)) if free is not None else ""
-    return (tr("存放曲库备份的磁盘空间不足{left}：{backups}\n这一批没有写入 iPod。请清理这个磁盘，或在「工具与备份」里删掉旧备份后重试。", left=left, backups=backups))
+    return (tr("存放曲库备份的磁盘空间不足{left}：{backups}\n这一批没有写入 iPod。请清理这个磁盘，或在「设置与备份 → 清理旧曲库备份…」里删掉旧备份后重试。", left=left, backups=backups))
 
 
 def explain(exc, *, where, device_root=None, backups=None):

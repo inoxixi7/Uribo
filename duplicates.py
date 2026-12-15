@@ -32,8 +32,8 @@ ITEM_ACTIONS = {
 
 REASON_LABELS = {
     "exact": "完全相同文件",
-    "same_album": "同名同歌手（同专辑）",
-    "same_artist": "同名同歌手（不同专辑）",
+    "same_album": "同名同艺人（同专辑）",
+    "same_artist": "同名同艺人（不同专辑）",
 }
 
 
@@ -396,7 +396,7 @@ class DuplicateResolutionDialog(tk.Toplevel):
         tk.Label(left, textvariable=self.summary_var, bg=theme.BAR, fg=theme.NAVY,
                  font=(theme.FONT, 9)).pack(anchor="w")
         self.remember_check = ttk.Checkbutton(
-            left, text=tr("记住此选择作为默认策略（可在「工具与备份 → 设置… → 重复歌曲处理」改回）"),
+            left, text=tr("记住此选择作为默认策略（可在「设置与备份 → 设置… → 重复歌曲处理」改回）"),
             variable=self.remember_var,
         )
         self.remember_check.pack(anchor="w", pady=px(3, 0))

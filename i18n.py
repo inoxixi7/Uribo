@@ -56,15 +56,33 @@ def english():
 
 def _count(values):
     if "n" in values:
-        return values["n"]
+        n = values["n"]
+        if isinstance(n, str) and n.replace(",", "").isdigit():  # a count already written as 1,204
+            return int(n.replace(",", ""))
+        return n
     numbers = [v for v in values.values() if isinstance(v, int) and not isinstance(v, bool)]
     return numbers[0] if len(numbers) == 1 else None
 
 
+# Words and places the interface now calls differently than the messages kept in the core modules
+# (transfer.py, library.py) do: 艺人 and 歌单 everywhere, and the iPod's commands sit in its page's ⋯ menu.
+HOUSE_STYLE = {
+    "zh": (("播放列表", "歌单"), ("歌手", "艺人"), ("「工具与备份 → ", "iPod 页「⋯ → "),
+           ("「工具与备份」", "iPod 页的「⋯」")),
+    "en": (("“Tools & Backup → ", "the iPod page’s “⋯ → "), ("“Tools & Backup”", "the iPod page’s “⋯”")),
+}
+
+
 def _branded(text):
-    """Interface text names this program, not the one it was made from. Messages written in the core modules
-    (transfer.py, library.py), which are kept as they are, say "ClassicDrop"; so does the English catalogue."""
-    return text.replace(branding.UPSTREAM_NAME, branding.APP_NAME) if branding.UPSTREAM_NAME in text else text
+    """Interface text names this program, not the one it was made from, and uses today's words. Messages
+    written in the core modules, which are kept as they are, say "ClassicDrop" and 播放列表; so does the
+    English catalogue. Applied to the template, before values are filled in: a song may well be called 歌手."""
+    if branding.UPSTREAM_NAME in text:
+        text = text.replace(branding.UPSTREAM_NAME, branding.APP_NAME)
+    for old, new in HOUSE_STYLE.get(_current, ()):
+        if old in text:
+            text = text.replace(old, new)
+    return text
 
 
 def tr(text, /, **values):
@@ -73,7 +91,8 @@ def tr(text, /, **values):
         if isinstance(found, dict):
             found = found["one"] if _count(values) == 1 else found["other"]
         text = found
-    return _branded(text.format(**values) if values else text)
+    text = _branded(text)
+    return text.format(**values) if values else text
 
 
 def trc(context, text, /, **values):
@@ -87,7 +106,8 @@ def trc(context, text, /, **values):
         if found is not None:
             if isinstance(found, dict):
                 found = found["one"] if _count(values) == 1 else found["other"]
-            return _branded(found.format(**values) if values else found)
+            found = _branded(found)
+            return found.format(**values) if values else found
     return tr(text, **values)
 
 

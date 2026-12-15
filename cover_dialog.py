@@ -113,7 +113,7 @@ class CoverSearchDialog(tk.Toplevel):
         elif self._composed_query():
             self.start_search()
         else:
-            self.status_var.set(tr("请输入专辑名、歌名或歌手（任意一项或组合），按 Enter 或点「搜索」。"))
+            self.status_var.set(tr("请输入专辑名、歌名或艺人（任意一项或组合），按 Enter 或点「搜索」。"))
 
     def _layout(self):
         px = self.px
@@ -129,7 +129,7 @@ class CoverSearchDialog(tk.Toplevel):
         for col in (0, 1, 2):
             search_row.columnconfigure(col, weight=1)
 
-        tk.Label(search_row, text=tr("歌手"), bg=theme.BAR, fg=theme.MUTED, anchor="w",
+        tk.Label(search_row, text=tr("艺人"), bg=theme.BAR, fg=theme.MUTED, anchor="w",
                  font=(theme.FONT, 8)).grid(row=0, column=0, sticky="w", padx=px(0, 6))
         tk.Label(search_row, text=tr("专辑名"), bg=theme.BAR, fg=theme.MUTED, anchor="w",
                  font=(theme.FONT, 8)).grid(row=0, column=1, sticky="w", padx=px(0, 6))
@@ -187,7 +187,7 @@ class CoverSearchDialog(tk.Toplevel):
         foot = tk.Frame(self, bg=theme.BAR, padx=px(14), pady=px(10))
         foot.grid(row=3, sticky="ew")
         foot.columnconfigure(0, weight=1)
-        meta_label = tr("同时补全空白的歌手与专辑") if self.missing_meta else tr("同时用所选结果更新歌手与专辑")
+        meta_label = tr("同时补全空白的艺人与专辑") if self.missing_meta else tr("同时用所选结果更新艺人与专辑")
         self.meta_check = ttk.Checkbutton(foot, text=meta_label, variable=self.apply_meta_var)
         self.meta_check.grid(row=0, column=0, sticky="w")
         btns = tk.Frame(foot, bg=theme.BAR)
@@ -212,7 +212,7 @@ class CoverSearchDialog(tk.Toplevel):
         self.album_var.set("")
         self.title_var.set("")
         self.query_var.set("")
-        self.status_var.set(tr("已清空条件，可手动输入专辑名、歌名或歌手后点「搜索」。"))
+        self.status_var.set(tr("已清空条件，可手动输入专辑名、歌名或艺人后点「搜索」。"))
         self.album_entry.focus_set()
 
     def _region_selected(self, _event=None):
@@ -234,7 +234,7 @@ class CoverSearchDialog(tk.Toplevel):
         query = self._composed_query(prefer_title=prefer_title)
         self.query_var.set(query)
         if not query:
-            self.status_var.set(tr("请至少输入歌手、专辑名或歌名中的一项再搜索。"))
+            self.status_var.set(tr("请至少输入艺人、专辑名或歌名中的一项再搜索。"))
             self.album_entry.focus_set()
             return
         self.search_gen += 1
@@ -585,7 +585,7 @@ class BatchCoverDialog(tk.Toplevel):
         left = tk.Frame(foot, bg=theme.BAR)
         left.grid(row=0, column=0, sticky="w")
         if self.allow_meta_fill:
-            ttk.Checkbutton(left, text=tr("同时补全空白的歌手与专辑信息"), variable=self.fill_meta_var).pack(anchor="w")
+            ttk.Checkbutton(left, text=tr("同时补全空白的艺人与专辑信息"), variable=self.fill_meta_var).pack(anchor="w")
         tk.Label(left, textvariable=self.count_var, bg=theme.BAR, fg=theme.MUTED, font=(theme.FONT, 9)).pack(anchor="w")
         btns = tk.Frame(foot, bg=theme.BAR)
         btns.grid(row=0, column=1, sticky="e")

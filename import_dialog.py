@@ -243,7 +243,7 @@ class ImportDialog(tk.Toplevel):
         table.columnconfigure(0, weight=1)
         table.rowconfigure(0, weight=1)
         self.tree = ttk.Treeview(table, columns=(*FIELDS, "mode"), show="headings", selectmode="extended", height=8)
-        for key, label, width in zip((*FIELDS, "mode"), (tr("歌名"), tr("歌手"), tr("专辑"), tr("格式")), (145, 92, 105, 130)):
+        for key, label, width in zip((*FIELDS, "mode"), (tr("歌名"), tr("艺人"), tr("专辑"), tr("格式")), (145, 92, 105, 130)):
             self.tree.heading(key, text=label, anchor="w")
             self.tree.column(key, width=self.px(width), minwidth=self.px(120 if key == "mode" else 44), anchor="w", stretch=True)
         self._update_table_headings(self._table_kind)
@@ -344,7 +344,7 @@ class ImportDialog(tk.Toplevel):
 
         self.meta_fields = ttk.Frame(edit, style="Import.TFrame")
         self.meta_fields.grid(row=3, sticky="ew")
-        self.field_labels["artist"] = ttk.Label(self.meta_fields, text=tr("歌手"), style="Import.TLabel",
+        self.field_labels["artist"] = ttk.Label(self.meta_fields, text=tr("艺人"), style="Import.TLabel",
                                                 foreground=theme.MUTED, font=(theme.FONT, 9))
         self.entries["artist"] = ttk.Entry(self.meta_fields, textvariable=self.values["artist"])
         self.field_labels["album"] = ttk.Label(self.meta_fields, text=tr("专辑"), style="Import.TLabel",
@@ -472,8 +472,8 @@ class ImportDialog(tk.Toplevel):
             "video": (tr("视频标题"), tr("作者"), tr("专辑/剧集"), tr("格式")),
             "podcast": (tr("单集标题"), tr("主播"), tr("播客节目"), tr("格式")),
             "audiobook": (tr("章节标题"), tr("作者"), tr("书名"), tr("格式")),
-            "mixed": (tr("标题"), tr("作者/歌手"), tr("专辑/书名/节目"), tr("格式")),
-        }.get(kind, (tr("歌名"), tr("歌手"), tr("专辑"), tr("格式")))
+            "mixed": (tr("标题"), tr("作者/艺人"), tr("专辑/书名/节目"), tr("格式")),
+        }.get(kind, (tr("歌名"), tr("艺人"), tr("专辑"), tr("格式")))
         for col, text in zip((*FIELDS, "mode"), labels):
             self.tree.heading(col, text=text, anchor="w")
 
@@ -511,7 +511,7 @@ class ImportDialog(tk.Toplevel):
     def set_new_playlist(self, active):
         self.creating_playlist = active
         self.target_label.configure(text=tr("列表名称") if active else tr("传入位置"))
-        self.new_list_button.configure(text=tr("取消新建") if active else tr("新建播放列表"))
+        self.new_list_button.configure(text=tr("取消新建") if active else tr("新建歌单"))
         if active:
             self.target.grid_remove()
             self.playlist_entry.grid(row=0, column=1, sticky="ew")
@@ -715,7 +715,7 @@ class ImportDialog(tk.Toplevel):
             elif kinds == {"audiobook"}:
                 labels = (tr("章节标题"), tr("作者/朗读者"), tr("书名"))
             else:
-                labels = (tr("歌名"), tr("歌手"), tr("专辑"))
+                labels = (tr("歌名"), tr("艺人"), tr("专辑"))
             for key, text in zip(FIELDS, labels):
                 self.field_labels[key].configure(text=text)
             self._apply_inspector_layout(all_video)
@@ -785,7 +785,7 @@ class ImportDialog(tk.Toplevel):
         if len(songs) == 1:
             s = songs[0]
             lines.append(s.display_name)
-            missing = [label for i, label in ((1, tr("歌手")), (2, tr("专辑"))) if not s.original_text[i] and getattr(s, FIELDS[i])]
+            missing = [label for i, label in ((1, tr("艺人")), (2, tr("专辑"))) if not s.original_text[i] and getattr(s, FIELDS[i])]
             if missing:
                 lines.append(tr("已补全") + tr("、").join(missing))
         elif songs:

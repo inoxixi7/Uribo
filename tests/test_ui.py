@@ -633,7 +633,7 @@ class WindowsUITests(unittest.TestCase):
                 self.assertEqual((root / app.DB).read_bytes(), device.original)
 
                 with patch.object(app.simpledialog, "askstring", return_value="测试播放列表"):
-                    ui.new_list.invoke()
+                    ui.change_playlist()  # 新建歌单 in the context menu
                 settle()
                 target = ui.device.library.snapshot.playlists[0].playlist_id
                 self.assertEqual((ui.view, ui.target.get(), ui.queue_target), ("queue", "测试播放列表", target))
@@ -658,10 +658,10 @@ class WindowsUITests(unittest.TestCase):
                     ui.action_menu()
                     menu = popup.call_args.args[0]
                     with patch.object(app.simpledialog, "askstring", return_value=None):
-                        menu.invoke("批量修改歌手")
+                        menu.invoke("批量修改艺人")
                     self.assertFalse(ui.busy)
                     with patch.object(app.simpledialog, "askstring", return_value="李荣浩"):
-                        menu.invoke("批量修改歌手")
+                        menu.invoke("批量修改艺人")
                 settle()
                 fixed = ui.device.library.snapshot
                 self.assertEqual([t.artist for t in fixed.tracks], [snap.tracks[0].artist, "李荣浩", "李荣浩"])
@@ -711,7 +711,7 @@ class WindowsUITests(unittest.TestCase):
             with patch.object(app, "BACKUPS", site / "backup"), patch.object(app.messagebox, "showerror") as error:
                 ui.load(root)
                 settle()
-                self.assertEqual(ui.device_name["text"], "测试 iPod")
+                self.assertEqual(ui.sidebar.device["name"], "测试 iPod")
                 files = [FIXTURES / "tone.mp3", covered_m4a(site / "有封面.m4a")]
                 self.review(window, lambda: ui.drop_files(SimpleNamespace(data=" ".join("{" + str(p) + "}" for p in files))),
                             lambda d: d.queue_button.invoke())
@@ -724,7 +724,7 @@ class WindowsUITests(unittest.TestCase):
                 self.assertFalse(ui.pending)
                 self.assertFalse((root / ART_DB).exists())
                 with patch.object(app.tk.Menu, "tk_popup", autospec=True) as popup:
-                    ui.tools_button.invoke()
+                    ui.more_button.invoke()
                     popup.call_args.args[0].invoke("补齐设备封面")
                 settle()
                 self.assertIn("已补齐 1 首", ui.status.get())
@@ -759,12 +759,12 @@ class WindowsUITests(unittest.TestCase):
                 settle()
                 self.assertEqual(next(directory.iterdir()).read_bytes(), files[0].read_bytes())
                 with patch.object(app.tk.Menu, "tk_popup", autospec=True) as popup:
-                    ui.tools_button.invoke()
+                    ui.more_button.invoke()
                     tools = popup.call_args.args[0]
                     with patch.object(app.simpledialog, "askstring", return_value="路上的歌"):
                         tools.invoke("修改设备名称")
                     settle()
-                    self.assertEqual(ui.device_name["text"], "路上的歌")
+                    self.assertEqual(ui.sidebar.device["name"], "路上的歌")
 
                     ui.tree.selection_set("0")
                     ui.action_menu()
@@ -780,7 +780,7 @@ class WindowsUITests(unittest.TestCase):
 
                     ui.search.set("无匹配")
                     ui.render()
-                    ui.tools_button.invoke()
+                    ui.more_button.invoke()
                     tools = popup.call_args.args[0]
                     with patch.object(app.simpledialog, "askstring", return_value="取消"):
                         tools.invoke("清空音乐库")
@@ -789,8 +789,8 @@ class WindowsUITests(unittest.TestCase):
                         tools.invoke("清空音乐库")
                     settle()
                     self.assertEqual(ui.device.library.snapshot.tracks, ())
-                    self.assertEqual(ui.device_name["text"], "路上的歌")
-                    ui.tools_button.invoke()
+                    self.assertEqual(ui.sidebar.device["name"], "路上的歌")
+                    ui.more_button.invoke()
                     self.assertEqual(popup.call_args.args[0].entrycget("清空音乐库", "state"), "disabled")
                     self.assertEqual(popup.call_args.args[0].entrycget("补齐设备封面", "state"), "disabled")
                 error.assert_not_called()
@@ -805,17 +805,18 @@ class WindowsUITests(unittest.TestCase):
             ui.device = replace(copy, guid=None, readonly_reason="no_apple_usb")
             ui.render()
             window.update()
-            self.assertEqual(str(ui.device_badge["cursor"]), "")  # the pointer stays an arrow everywhere
+            self.assertTrue(ui.sidebar.canvas.find_withtag("readonly"))  # 只读 on the iPod's card
+            self.assertIn("只读", ui.sidebar.texts())
             with patch.object(app.messagebox, "showinfo") as info:
-                ui.device_badge.event_generate("<Button-1>")
+                ui.sidebar.on_explain_readonly()  # what clicking it does
                 window.update()
             self.assertIn("读卡器", info.call_args.args[1])
             with patch.object(app.tk.Menu, "tk_popup", autospec=True) as popup:
-                ui.tools_button.invoke()
+                ui.more_button.invoke()
                 self.assertEqual(popup.call_args.args[0].entrycget("填写设备 GUID", "state"), "normal")
                 ui.device = replace(copy, guid=None, readonly_reason="unsigned", signature_scheme=0)
                 ui.render()
-                ui.tools_button.invoke()
+                ui.more_button.invoke()
                 self.assertEqual(popup.call_args.args[0].entrycget("填写设备 GUID", "state"), "disabled")
 
     def test_import_dialog_live_cover_mode_preview_and_default_persistence(self):

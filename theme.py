@@ -332,6 +332,7 @@ BUTTON_KINDS = {  # style: (corner, bold, padding)
     "Accent.TButton": ("key", True, (16, 5)),
     "Chip.TButton": ("key", False, (11, 4)),
     "ChipOn.TButton": ("key", False, (11, 4)),
+    "Flat.TButton": ("key", False, (8, 4)),  # plain dark words on the surface, as in the sidebar's foot
 }
 
 
@@ -345,6 +346,8 @@ def _button_look(kind, background):
         fill, label, edge = background, BLUE, None
     elif kind == "Chip.TButton":
         fill, label, edge = background, NAVY, OUTLINE
+    elif kind == "Flat.TButton":
+        fill, label, edge = background, NAVY, None
     else:  # a key cap: white (or raised grey in dark) with a hairline edge
         fill, label, edge = TONAL, TONAL_TEXT, OUTLINE
     layers = state_layers(fill, NAVY if label == BLUE and fill == background else label)
@@ -576,6 +579,133 @@ def storage_bar(width, height, parts, background):
     out = Image.new("RGB", (w, h), background)
     out.paste(image, mask=mask)
     return out.resize((max(1, width), max(1, height)), Image.Resampling.LANCZOS)
+
+
+def rounded(width, height, radius, fill, background, outline=None, dashed=False):
+    """A rounded rectangle as a PIL image, drawn finely and scaled down so its edge is smooth. dashed draws the
+    outline in dashes along the straight sides, for a place things can be dropped on."""
+    fine = 4
+    w, h = max(2, width) * fine, max(2, height) * fine
+    image = Image.new("RGB", (w, h), background)
+    pen = ImageDraw.Draw(image)
+    stroke = fine + fine // 2 if dashed else fine
+    pen.rounded_rectangle((0, 0, w - 1, h - 1), radius=radius * fine, fill=fill,
+                          outline=outline, width=stroke if outline else 0)
+    if outline and dashed:
+        # Paint the gaps over with the fill, leaving dashes along the straight sides and the corners whole.
+        dash, gap, inset = 5 * fine, 4 * fine, radius * fine + fine
+        for along, across in ((w, h), (h, w)):
+            for start in range(inset, along - inset, dash + gap):
+                first, last = start + dash, min(start + dash + gap, along - inset) - 1
+                if first > last:
+                    continue
+                for edge in (0, across - 1 - stroke):
+                    box = (first, edge, last, edge + stroke) if along == w else (edge, first, edge + stroke, last)
+                    pen.rectangle(box, fill=fill)
+    return image.resize((max(2, width), max(2, height)), Image.Resampling.LANCZOS)
+
+
+def gear_icon(side, colour, background):
+    """A small gear, for 设置与备份: a ring with eight teeth and a hole, drawn finely and scaled down."""
+    import math
+    fine = 8
+    size = side * fine
+    image = Image.new("RGB", (size, size), background)
+    pen = ImageDraw.Draw(image)
+    middle, outer, inner = size / 2, size * 0.47, size * 0.34
+    points = []
+    for i in range(16):  # eight teeth: alternate the outer and the inner radius, each held for a short arc
+        radius = outer if i % 2 == 0 else inner
+        for turn in (-1, 1):
+            angle = (i + 0.5 * turn * 0.9) * math.pi / 8
+            points.append((middle + radius * math.cos(angle), middle + radius * math.sin(angle)))
+    pen.polygon(points, fill=colour)
+    hole = size * 0.15
+    pen.ellipse((middle - hole, middle - hole, middle + hole, middle + hole), fill=background)
+    return image.resize((side, side), Image.Resampling.LANCZOS)
+
+
+class Segmented(tk.Canvas):
+    """One choice of a few, such as 专辑 / 艺人 / 歌曲: a grey track with the chosen one raised in white."""
+
+    def __init__(self, master, px, options, command, background=None):
+        self.background = background or SURFACE
+        super().__init__(master, bg=self.background, highlightthickness=0, bd=0, height=px(32))
+        self.px, self.command = px, command
+        self.options, self.value, self.hovered, self.pictures = (), None, None, {}
+        self.bind("<Motion>", self._motion)
+        self.bind("<Leave>", lambda _: self._hover(None))
+        self.bind("<ButtonRelease-1>", self._click)
+        self.set_options(options)
+
+    def set_options(self, options, value=None):
+        """options: (key, label) pairs. The chosen key stays chosen when it is still offered."""
+        options = tuple(options)
+        value = value if value is not None else self.value
+        if options == self.options and value == self.value:
+            return
+        self.options = options
+        self.value = value if any(key == value for key, _ in options) else (options[0][0] if options else None)
+        self._draw()
+
+    def set(self, value):
+        if value != self.value:
+            self.value = value
+            self._draw()
+
+    def _spans(self):
+        px = self.px
+        font = tkfont.Font(root=self, font=(FONT, 10, "bold"))
+        x, spans = px(3), []
+        for key, label in self.options:
+            width = font.measure(label) + px(32)
+            spans.append((key, label, x, x + width))
+            x += width
+        return spans, x + px(3)
+
+    def _picture(self, width, height, fill, outline=None):
+        key = (width, height, fill, outline)
+        if key not in self.pictures:
+            image = rounded(width, height, self.px(7), fill, self.background, outline)
+            self.pictures[key] = ImageTk.PhotoImage(image, master=self)
+        return self.pictures[key]
+
+    def _draw(self):
+        px = self.px
+        self.delete("all")
+        spans, width = self._spans()
+        height = px(32)
+        self.configure(width=width, height=height)
+        track = mix(self.background, NAVY, 0.07)
+        self.create_image(0, 0, anchor="nw", image=self._picture(width, height, track))
+        for key, label, left, right in spans:
+            chosen = key == self.value
+            if chosen:
+                self.create_image(left, px(3), anchor="nw",
+                                  image=self._picture(right - left, height - px(6), CARD, mix(track, NAVY, 0.12)))
+            elif key == self.hovered:
+                self.create_image(left, px(3), anchor="nw",
+                                  image=self._picture(right - left, height - px(6), mix(track, NAVY, 0.06)))
+            self.create_text((left + right) // 2, height // 2, text=label, fill=NAVY if chosen else MUTED,
+                             font=(FONT, 10, "bold") if chosen else (FONT, 10))
+
+    def _at(self, x):
+        return next((key for key, _, left, right in self._spans()[0] if left <= x < right), None)
+
+    def _motion(self, event):
+        self._hover(self._at(event.x))
+
+    def _hover(self, key):
+        if key != self.hovered:
+            self.hovered = key
+            self._draw()
+
+    def _click(self, event):
+        key = self._at(event.x)
+        if key is not None and key != self.value:
+            self.value = key
+            self._draw()
+            self.command(key)
 
 
 def size_text(size):

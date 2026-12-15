@@ -13,7 +13,7 @@ from i18n import tr, tr_types
 
 def help_text(backups_dir):
     return (
-        tr("适用于 Windows 与 macOS 可读取的非 iOS 纯音频 iPod 家族：iPod classic、iPod video 第 5.5 代与 iPod shuffle 第 4 代（已经过真机实际测试）、iPod video（5 代）、iPod 1–4 代、iPod mini（1/2 代）、iPod nano（1–7 代）及 iPod shuffle（1–4 代）。其余机型尚未经真机验证，首次使用请先传几首确认。\n\n拖入歌曲、CUE 整轨或整个文件夹，在「导入预览」核对歌名、歌手、专辑和封面，也可多选一起修改。支持 MP3、M4A、FLAC、WAV、APE、WV、TTA、AIFF、DSF、DFF 以及 CUE 自动分轨。超过 24 位或 48 kHz 的音源和 DSF、DFF 统一转为 24 位 / 48 kHz ALAC。点「确认传入 iPod」，或先加入待传。在「传入位置」旁点「新建播放列表」，可以把本次传入的歌曲放进新歌单。传输完成后可点左侧「弹出设备」。\n\n传歌时会用内嵌图片生成原厂播放界面的封面。以前传入的歌可点「补齐设备封面」。同时自动配对同目录同名 .lrc / .txt 歌词或读取内嵌歌词，默认精简清理时间戳后写入 iPod 原厂歌词（支持 Classic、Video、Nano 1–7 代），也可点「整理机内歌词…」批量清理老曲库时间戳并修复不显示标志。\n\n点「新建播放列表」创建歌单。打开歌单可调序、改名、移出歌曲或删除列表。\n\n修改设备名称会更新 iPod 的原厂曲库名称。清空音乐库会清理歌曲和对应音频，保留其他文件。\n\n打开索引备份可查看每次改动前的曲库（每台设备自动保留最近 30 份，也可点「清理旧曲库备份…」手动瘦身）。恢复中断操作用于传歌、照片写入或替换歌曲时意外断开。仅在设备显示只读且已知本机标识时，需要手动填写 GUID。\n\n电脑备份位置\n{backups_dir}\n\n曲库引擎采用 iOpenPod。许可证为 GPL-3.0-or-later。", backups_dir=backups_dir)
+        tr("适用于 Windows 与 macOS 可读取的非 iOS 纯音频 iPod 家族：iPod classic、iPod video 第 5.5 代与 iPod shuffle 第 4 代（已经过真机实际测试）、iPod video（5 代）、iPod 1–4 代、iPod mini（1/2 代）、iPod nano（1–7 代）及 iPod shuffle（1–4 代）。其余机型尚未经真机验证，首次使用请先传几首确认。\n\n拖入歌曲、CUE 整轨或整个文件夹，在「导入预览」核对歌名、艺人、专辑和封面，也可多选一起修改。支持 MP3、M4A、FLAC、WAV、APE、WV、TTA、AIFF、DSF、DFF 以及 CUE 自动分轨。超过 24 位或 48 kHz 的音源和 DSF、DFF 统一转为 24 位 / 48 kHz ALAC。点「确认传入 iPod」，或先加入待传。在「传入位置」旁点「新建歌单」，可以把本次传入的歌曲放进新歌单。传输完成后可点左侧「弹出设备」。\n\n传歌时会用内嵌图片生成原厂播放界面的封面。以前传入的歌可点「补齐设备封面」。同时自动配对同目录同名 .lrc / .txt 歌词或读取内嵌歌词，默认精简清理时间戳后写入 iPod 原厂歌词（支持 Classic、Video、Nano 1–7 代），也可点「整理机内歌词…」批量清理老曲库时间戳并修复不显示标志。\n\n点「新建歌单」创建歌单。打开歌单可调序、改名、移出歌曲或删除列表。\n\n修改设备名称会更新 iPod 的原厂曲库名称。清空音乐库会清理歌曲和对应音频，保留其他文件。\n\n打开索引备份可查看每次改动前的曲库（每台设备自动保留最近 30 份，也可点「清理旧曲库备份…」手动瘦身）。恢复中断操作用于传歌、照片写入或替换歌曲时意外断开。仅在设备显示只读且已知本机标识时，需要手动填写 GUID。\n\n电脑备份位置\n{backups_dir}\n\n曲库引擎采用 iOpenPod。许可证为 GPL-3.0-or-later。", backups_dir=backups_dir)
     )
 
 
@@ -70,7 +70,7 @@ def create_text_dialog(parent, px, *, title, height, width=58, intro=None, headi
     return dialog, text_box, state_label, buttons
 
 
-def open_edit_track_dialog(parent, px, track, on_save, labels=("歌名", "歌手", "专辑"), number_label=None):
+def open_edit_track_dialog(parent, px, track, on_save, labels=("歌名", "艺人", "专辑"), number_label=None):
     """Modal editor for one iPod library track's title, artist and album.
 
     With number_label the track number ("3", or "3/12" with the album's track count) can be edited too, and
@@ -360,7 +360,7 @@ def open_backup_dialog(parent, px, *, device_name, folder, layout, layouts, on_s
     tk.Label(frame, text=tr("把「{name}」上的音乐、视频、播客和有声书复制到电脑，歌单另存为 .m3u8。", name=device_name),
              bg=theme.SURFACE, fg=theme.NAVY, font=(theme.FONT, 10), justify="left",
              wraplength=px(460)).pack(anchor="w")
-    tk.Label(frame, text=tr("复制的文件会写入 iPod 上显示的歌名、歌手、专辑等信息，iPod 本身不会改动。再次备份到同一文件夹时，只复制新增或改动的内容，电脑上已有的文件不会被删除。"),
+    tk.Label(frame, text=tr("复制的文件会写入 iPod 上显示的歌名、艺人、专辑等信息，iPod 本身不会改动。再次备份到同一文件夹时，只复制新增或改动的内容，电脑上已有的文件不会被删除。"),
              bg=theme.SURFACE, fg=theme.MUTED, font=(theme.FONT, 9), justify="left",
              wraplength=px(460)).pack(anchor="w", pady=px(6, 0))
 
