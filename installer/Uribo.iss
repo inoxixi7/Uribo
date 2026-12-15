@@ -17,7 +17,7 @@
 #endif
 #define MyAppName "Uribo"
 #define MyAppPublisher "inoxixi7"
-#define MyAppURL "https://github.com/inoxixi7/ClassicDrop"
+#define MyAppURL "https://github.com/inoxixi7/Uribo"
 
 [Setup]
 AppId={{437F8D47-16A3-4418-8EA2-CB00DF00AF17}

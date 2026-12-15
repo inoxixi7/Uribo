@@ -1,16 +1,40 @@
 # Uribo 0.1.0
 
+A music manager for the classic iPods, on Windows and macOS. Keep the songs on your computer in a library, pick some albums and press **Send to iPod**, or just drop files into the window.
+
+![The Uribo library: a grid of album covers, with "✓ On iPod" on the albums already on the iPod](docs/screenshots/en-library.png)
+
 > A modified version of [pretenderlu/ClassicDrop](https://github.com/pretenderlu/ClassicDrop) (changes since 2026-12-15), released under GPLv3. The original copyright notice and LICENSE are kept unchanged.
 
 [中文说明](README.md)
 
-A music library manager for the classic, non-iOS iPods, on Windows and macOS. It covers the iPod classic (used daily on a late-2009 160 GB thin model), the iPod video (5th/5.5th gen; 5.5th gen tested on real hardware), the iPod 1st–4th gen, the iPod mini (1st/2nd gen), the iPod nano (1st–7th gen) and the iPod shuffle (1st–4th gen; 4th gen tested on real hardware). Everything runs locally; see "Supported models". Runs on Windows 10/11 x64, macOS 12+ (Apple silicon) and macOS 10.13+ (Intel; 10.13–11 are binary-compatible but untested on real systems). Windows 11 on ARM64 runs the x64 build under emulation; Windows 10 on ARM64 cannot run x64 programs and is not supported.
+## What's in this version
 
-The interface is in English or Simplified Chinese. By default it follows the system language; change it in "Settings & Backup → Settings… → Appearance → Language".
+Uribo keeps ClassicDrop's engine for reading and writing the iPod library, converting and sending, and gives it a new interface and a new way of working:
+
+- **A library on your computer**: add your music folders and browse them by album, artist or song. Albums are a grid of covers that fits the window, and the albums already on the iPod are marked.
+- **One action to send**: select some music and press **Send to iPod**. The sheet says how many songs, about how big, and how much room the iPod will have left; the format and the iPod playlist to add them to are chosen there too.
+- **Drop files into the window**: while you drag, the window splits into **Add to Library** and **Send Straight to iPod**, and where you let go decides what happens.
+- **Playlists on your computer**: make them here or import `.m3u` / `.m3u8` files. Sent to the iPod, each becomes a playlist of the same name, in the same order.
+- **Light and dark themes, English and Chinese**: on a Mac the title bar follows the theme too. The language follows the system; change it in **Settings & Backup → Settings… → Appearance → Language**.
+
+| The Send to iPod sheet | The iPod page in the dark theme | The two drop zones while you drag files in |
+|---|---|---|
+| ![The Send to iPod sheet](docs/screenshots/en-send.png) | ![The iPod page in the dark theme](docs/screenshots/en-ipod-dark.png) | ![Add to Library / Send Straight to iPod](docs/screenshots/en-drop-dark.png) |
+
+The artists, albums, song titles and covers in the screenshots are made up for the demo.
+
+Uribo is a music library manager for the classic, non-iOS iPods, on Windows and macOS. It covers the iPod classic (used daily on a late-2009 160 GB thin model), the iPod video (5th/5.5th gen; 5.5th gen tested on real hardware), the iPod 1st–4th gen, the iPod mini (1st/2nd gen), the iPod nano (1st–7th gen) and the iPod shuffle (1st–4th gen; 4th gen tested on real hardware). Everything runs locally; see "Supported models". Runs on Windows 10/11 x64, macOS 12+ (Apple silicon) and macOS 10.13+ (Intel; 10.13–11 are binary-compatible but untested on real systems). Windows 11 on ARM64 runs the x64 build under emulation; Windows 10 on ARM64 cannot run x64 programs and is not supported.
+
+## Thanks
+
+Uribo owes its existence to [pretenderlu](https://github.com/pretenderlu), who wrote [ClassicDrop](https://github.com/pretenderlu/ClassicDrop). Reading and writing the library of every iPod generation safely without iTunes, passing its signature checks, converting audio, handling covers and lyrics, and recovering from a transfer cut off halfway: ClassicDrop solved all of the hard parts. Uribo only puts a different interface and way of working on top of it, and keeps the library and transfer code as it was. Without ClassicDrop there would be no Uribo. Thank you! If Uribo is useful to you, please star ClassicDrop as well.
+
+Thanks also to [iOpenPod](https://github.com/TheRealSavi/iOpenPod), whose iPodDB and device catalog both ClassicDrop and Uribo use to read and write the library, and to the converters FFmpeg, refalac and qaac. Their licenses are listed under "Source and building" at the end.
 
 ## Install and update
 
-Download `UriboSetup-v0.1.0.exe` from [GitHub Releases](https://github.com/inoxixi7/ClassicDrop/releases) and run it. The installer follows the Windows language (English or Chinese). The app is installed to `%LOCALAPPDATA%\Programs\Uribo`, and neither installing nor uninstalling needs administrator rights. `Uribo-Windows-x64.zip` on the same page is the portable version: unzip it and run Uribo.exe.
+Download `UriboSetup-v0.1.0.exe` from [GitHub Releases](https://github.com/inoxixi7/Uribo/releases) and run it. The installer follows the Windows language (English or Chinese). The app is installed to `%LOCALAPPDATA%\Programs\Uribo`, and neither installing nor uninstalling needs administrator rights. `Uribo-Windows-x64.zip` on the same page is the portable version: unzip it and run Uribo.exe.
 
 On start the app checks for the latest release (from GitHub only). The bottom right corner of the window has "Buy Me a Coffee" (an optional tip QR code), a GitHub link, "Feedback" and the version number. "Feedback" opens a small window listing diagnostics (app version, Windows version, iPod model, the last error and recent log lines) for you to review, then copies them to the clipboard and opens a new GitHub issue. Logs are kept in `%LOCALAPPDATA%\Uribo\Logs`, at most 3 files of 1 MB each, rotated automatically. Logs contain song file names; device serial numbers, FireWire GUIDs and device names are never written: they are replaced with a placeholder before anything is logged, and your user folder shows as `~`.
 
@@ -18,7 +42,7 @@ Click the version number to read the release notes of each version. When a new v
 
 ## macOS
 
-The [Releases](https://github.com/inoxixi7/ClassicDrop/releases) page has two DMGs: `Uribo-macOS-arm64-v*.dmg` for Apple silicon (M series, macOS 12+) and `Uribo-macOS-x64-v*.dmg` for Intel (macOS 10.13+; 10.13–11 are binary-compatible but untested on old systems). Open it and drag Uribo into Applications. If the drag-and-drop add-on can't load on an older macOS, the app falls back to a standard window, and "Add Files…" and "Add Folder…" in the "⋯" menu and "Choose Files…" on the Photos page all still work.
+The [Releases](https://github.com/inoxixi7/Uribo/releases) page has two DMGs: `Uribo-macOS-arm64-v*.dmg` for Apple silicon (M series, macOS 12+) and `Uribo-macOS-x64-v*.dmg` for Intel (macOS 10.13+; 10.13–11 are binary-compatible but untested on old systems). Open it and drag Uribo into Applications. If the drag-and-drop add-on can't load on an older macOS, the app falls back to a standard window, and "Add Files…" and "Add Folder…" in the "⋯" menu and "Choose Files…" on the Photos page all still work.
 
 The app is not signed or notarized by Apple. On macOS 15 the first launch is blocked: try to open it once, then click "Open Anyway" in "System Settings → Privacy & Security", or run `xattr -dr com.apple.quarantine /Applications/Uribo.app` in Terminal. macOS may also ask whether Uribo may access removable volumes when you connect the iPod; allow it.
 
@@ -42,7 +66,7 @@ The app writes artwork thumbnails in each model's own format. Monochrome screens
 
 On a model not yet tested on real hardware, the first write asks you to confirm the risk once (remembered per model generation). Send one or two test songs first, eject, and check on the iPod that they appear, play, and show artwork where the model has it, before sending a lot. The library index (including SQLite and `iTunesSD`) is backed up on the computer before every change; how to roll back is under "Settings & Backup" below. In the worst case the iPod has to be restored with iTunes, which erases the music on it.
 
-Test results are welcome in [Issues](https://github.com/inoxixi7/ClassicDrop/issues). Please give the model, color, capacity and firmware version, and whether songs, playlists and artwork look right on the iPod.
+Test results are welcome in [Issues](https://github.com/inoxixi7/Uribo/issues). Please give the model, color, capacity and firmware version, and whether songs, playlists and artwork look right on the iPod.
 
 The **iPod touch** (all generations) runs iOS and does not use the disk-mode library, so it is not supported.
 

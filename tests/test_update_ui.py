@@ -120,7 +120,7 @@ class UpdateInterfaceTests(unittest.TestCase):
             ui.github_link.event_generate("<Button-1>")
             self.window.update()
         opened.assert_called_once_with(PROJECT_URL, new=2)
-        self.assertEqual(PROJECT_URL, "https://github.com/inoxixi7/ClassicDrop")
+        self.assertEqual(PROJECT_URL, "https://github.com/inoxixi7/Uribo")
         self.assertEqual(ui.feedback_link["text"], "反馈")
         with patch.object(app.webbrowser, "open") as opened:
             ui.feedback_link.event_generate("<Button-1>")

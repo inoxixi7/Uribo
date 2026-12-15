@@ -13,7 +13,7 @@ APP_NAME = "Uribo"                   # window title, menus, installer and packag
 APP_SLUG = "uribo"                   # lower case, for identifiers
 AUTHOR = "inoxixi7"                  # shown as the publisher
 
-REPOSITORY = "inoxixi7/ClassicDrop"  # GitHub owner/name: updates, feedback, project link
+REPOSITORY = "inoxixi7/Uribo"  # GitHub owner/name: updates, feedback, project link
 PROJECT_URL = "https://github.com/" + REPOSITORY
 ISSUES_URL = PROJECT_URL + "/issues"
 RELEASES_URL = PROJECT_URL + "/releases"

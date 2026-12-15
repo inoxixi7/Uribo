@@ -1,22 +1,46 @@
 # Uribo 0.1.0
 
+给经典 iPod 用的音乐管理工具，Windows 和 macOS 都能用。把电脑上的歌整理成资料库，选好专辑点「传到 iPod」，或者直接把文件拖进窗口。
+
+![Uribo 的资料库页：专辑封面网格，已在 iPod 上的专辑角上标着「✓ 在 iPod」](docs/screenshots/zh-library.png)
+
 > 基于 [pretenderlu/ClassicDrop](https://github.com/pretenderlu/ClassicDrop) 修改（2026-12-15 起），按 GPLv3 发布。原作者的版权声明和 LICENSE 保留不变。
 
 [English](README.en.md)
 
-Windows 与 macOS 下的非 iOS 纯音频 iPod 曲库工具。覆盖 iPod classic（已在 2009 年末 160 GB 薄款上真机验证）、iPod video（5/5.5 代，5.5 代已真机测试）、iPod 1–4 代、iPod mini（1/2 代）、iPod nano（1–7 代）与 iPod shuffle（1–4 代，第 4 代已真机测试），所有日常操作都在本地完成，见「支持的机型」。支持 Windows 10/11 x64、macOS 12+（Apple 芯片）与 macOS 10.13+（Intel 芯片，10.13–11 为二进制兼容、尚未实机测试）；在 Windows 11 ARM64 电脑上以模拟方式运行 x64 版（Windows 10 ARM64 不能运行 x64 程序，不支持）。
+## 这一版有什么
 
-界面有简体中文和英文两种，默认跟随系统语言，可在「设置与备份 → 设置… → 外观 → 语言」切换。
+Uribo 沿用 ClassicDrop 的曲库读写、转码和传输引擎，重新设计了界面和操作方式：
+
+- **电脑上的资料库**：添加音乐文件夹后，按专辑、艺人或歌曲浏览。专辑是封面网格，随窗口宽度自动排列；已经在 iPod 上的专辑角上会标出来。
+- **一个动作传歌**：选中后点「传到 iPod」。确认表写明有几首、大约多大、传完 iPod 还剩多少空间，格式和要加入的歌单也在这里选。
+- **拖进窗口就行**：拖文件进来时，窗口分成「放到资料库」和「直接传到 iPod」两块，放在哪块就做哪件事。
+- **本机歌单**：在电脑上建歌单，或者导入 `.m3u` / `.m3u8`。传到 iPod 时按原来的顺序建同名歌单。
+- **浅色和深色主题，中英文界面**：Mac 上标题栏也跟着主题变。默认跟随系统语言，可在「设置与备份 → 设置… → 外观 → 语言」切换。
+
+| 「传到 iPod」确认表 | 深色主题下的 iPod 页 | 拖文件进窗口时的两个放置区 |
+|---|---|---|
+| ![传到 iPod 确认表](docs/screenshots/zh-send.png) | ![深色主题下的 iPod 页](docs/screenshots/zh-ipod-dark.png) | ![放到资料库 / 直接传到 iPod](docs/screenshots/zh-drop-dark.png) |
+
+截图里的艺人、专辑、歌名和封面都是为演示编的。
+
+Uribo 是 Windows 与 macOS 下的非 iOS 纯音频 iPod 曲库工具。覆盖 iPod classic（已在 2009 年末 160 GB 薄款上真机验证）、iPod video（5/5.5 代，5.5 代已真机测试）、iPod 1–4 代、iPod mini（1/2 代）、iPod nano（1–7 代）与 iPod shuffle（1–4 代，第 4 代已真机测试），所有日常操作都在本地完成，见「支持的机型」。支持 Windows 10/11 x64、macOS 12+（Apple 芯片）与 macOS 10.13+（Intel 芯片，10.13–11 为二进制兼容、尚未实机测试）；在 Windows 11 ARM64 电脑上以模拟方式运行 x64 版（Windows 10 ARM64 不能运行 x64 程序，不支持）。
+
+## 致谢
+
+Uribo 首先要感谢 [pretenderlu](https://github.com/pretenderlu) 写出了 [ClassicDrop](https://github.com/pretenderlu/ClassicDrop)。不用 iTunes 也能安全地读写各代 iPod 的曲库、通过签名校验、转码、处理封面和歌词、写到一半断开还能恢复：这些最难的部分都是 ClassicDrop 做好的。Uribo 只是在它的基础上换了一套界面和操作方式，曲库和传输的核心代码原样保留。没有 ClassicDrop 就没有 Uribo，谢谢！如果 Uribo 对你有用，也请去 ClassicDrop 点个 Star。
+
+也感谢 [iOpenPod](https://github.com/TheRealSavi/iOpenPod) 提供的 iPodDB 和机型资料（ClassicDrop 和 Uribo 都用它读写曲库），以及 FFmpeg、refalac 和 qaac 这些转码工具。各自的许可见文末「源码与构建」。
 
 ## 安装与更新
 
-从 [GitHub Releases](https://github.com/inoxixi7/ClassicDrop/releases) 下载 `UriboSetup-v0.1.0.exe` 并运行。安装程序按 Windows 的语言显示中文或英文。程序装在 `%LOCALAPPDATA%\Programs\Uribo`，安装和卸载都不需要管理员权限。同一页面的 `Uribo-Windows-x64.zip` 是免安装版，解压后运行其中的 Uribo.exe。
+从 [GitHub Releases](https://github.com/inoxixi7/Uribo/releases) 下载 `UriboSetup-v0.1.0.exe` 并运行。安装程序按 Windows 的语言显示中文或英文。程序装在 `%LOCALAPPDATA%\Programs\Uribo`，安装和卸载都不需要管理员权限。同一页面的 `Uribo-Windows-x64.zip` 是免安装版，解压后运行其中的 Uribo.exe。
 
 启动后程序会查询最新的正式版本（只访问 GitHub）。窗口右下角有「请我喝一杯」（自愿支持作者的独立二维码弹窗）、GitHub 链接、「反馈」和当前版本号。点「反馈」会打开一个小窗口，列出诊断信息（软件版本、Windows 版本、iPod 机型、最近一次报错和最近的运行日志）供先过目，再复制到剪贴板并打开 GitHub 的新建 Issue 页面。运行日志存在 `%LOCALAPPDATA%\Uribo\Logs`，最多 3 个文件、每个 1 MB，会自动轮替。日志里会记录歌曲文件名；设备序列号、FireWire GUID 和设备名称一律不写入，写日志和诊断信息前会被替换成「[已隐藏]」，你的用户文件夹显示为 `~`。点版本号可以查看各个版本的更新记录。有新版本时，版本号旁边会出现一个红点，更新记录里会多出「下载并安装」按钮。点它之后程序下载安装包，核对 SHA-256 校验值，再自动安装并重新打开。正在传歌时，需要等传完再更新。也可以随时点「设置与备份 → 检查更新」。下载失败时可以重试，或打开发布页手动下载。查询只访问发布接口，不上传任何曲库或设备信息。
 
 ## macOS
 
-[Releases](https://github.com/inoxixi7/ClassicDrop/releases) 页面上有两个 DMG：Apple 芯片（M 系列，支持 macOS 12+）选 `Uribo-macOS-arm64-v*.dmg`，Intel（支持 macOS 10.13+，10.13–11 为二进制兼容、尚未在旧系统实机验证）选 `Uribo-macOS-x64-v*.dmg`。打开后把 Uribo 拖进 Applications 文件夹。若在较老的 macOS 系统上拖拽插件未能加载，程序会自动回退为标准窗口，「⋯」菜单里的「添加文件…」「添加文件夹…」和照片页的「选择文件…」照常可用。
+[Releases](https://github.com/inoxixi7/Uribo/releases) 页面上有两个 DMG：Apple 芯片（M 系列，支持 macOS 12+）选 `Uribo-macOS-arm64-v*.dmg`，Intel（支持 macOS 10.13+，10.13–11 为二进制兼容、尚未在旧系统实机验证）选 `Uribo-macOS-x64-v*.dmg`。打开后把 Uribo 拖进 Applications 文件夹。若在较老的 macOS 系统上拖拽插件未能加载，程序会自动回退为标准窗口，「⋯」菜单里的「添加文件…」「添加文件夹…」和照片页的「选择文件…」照常可用。
 
 程序没有经过 Apple 签名与公证。macOS 15 上第一次打开会被拦下：先尝试打开一次，再到「系统设置 → 隐私与安全性」里点「仍要打开」；也可以在终端执行 `xattr -dr com.apple.quarantine /Applications/Uribo.app`。macOS 还可能在连接 iPod 时询问是否允许访问可移动宗卷，请允许。
 
@@ -40,7 +64,7 @@ Windows 与 macOS 下的非 iOS 纯音频 iPod 曲库工具。覆盖 iPod classi
 
 使用尚未真机验证的机型时，首次执行写入操作前会弹出一次风险确认提示（记住后同一代机型不再重复打扰），建议先传 1～2 首测试歌曲，弹出后在 iPod 上确认歌曲能看到、能播放、封面（如有）正常，再大量传入。每次改动前的曲库索引（含 SQLite 与 `iTunesSD`）都会自动备份在电脑上，退回方法见「设置与备份」一节。最坏的情况下需要用 iTunes 恢复 iPod，这会清空机内的音乐。
 
-测试结果欢迎到 [Issues](https://github.com/inoxixi7/ClassicDrop/issues) 反馈。请写明机型和颜色、容量、固件版本，以及歌曲、歌单和封面在 iPod 上是否正常。
+测试结果欢迎到 [Issues](https://github.com/inoxixi7/Uribo/issues) 反馈。请写明机型和颜色、容量、固件版本，以及歌曲、歌单和封面在 iPod 上是否正常。
 
 运行 iOS 的 **iPod touch 全系列** 不使用 U 盘曲库协议，不在支持范围内。
 
