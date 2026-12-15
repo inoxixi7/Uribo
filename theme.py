@@ -542,6 +542,115 @@ def _flat_scales(root, style, px):
         style.configure(prefix + "Horizontal.TScale", background=background)
 
 
+def _pill(width, height, radius, fill, edge=None, line=1):
+    """A rounded box with see-through corners, as RGBA, drawn finely and scaled down. Tk lays an element's
+    picture over the style's background, so one picture serves every colour the widget sits on."""
+    fine = 4
+    clear = ImageColor.getrgb(fill)[:3] + (0,)  # the fill's own colour, see-through, so the edge has no dark rim
+    image = Image.new("RGBA", (width * fine, height * fine), clear)
+    ImageDraw.Draw(image).rounded_rectangle((0, 0, width * fine - 1, height * fine - 1), radius=radius * fine,
+                                            fill=fill, outline=edge, width=line * fine if edge else 0)
+    return image.resize((width, height), Image.Resampling.LANCZOS)
+
+
+def _chevron(side, colour):
+    """A small downward chevron on a see-through square, for the dropdowns."""
+    fine = 4
+    image = Image.new("RGBA", (side * fine, side * fine), ImageColor.getrgb(colour)[:3] + (0,))
+    s = side * fine
+    ImageDraw.Draw(image).line(((s * 0.22, s * 0.38), (s * 0.5, s * 0.64), (s * 0.78, s * 0.38)), fill=colour,
+                               width=max(fine, round(s * 0.11)), joint="curve")
+    return image.resize((side, side), Image.Resampling.LANCZOS)
+
+
+def _image_element(root, style, name, art, border=0, **options):
+    """Create the image element name from art ({state spec: PIL image}, "" first), or repaint it when the theme
+    changes: an element cannot be created twice."""
+    pictures = root.__dict__.setdefault("round_pictures", {})
+    if name in pictures:
+        for state, image in art.items():
+            pictures[name][state].paste(image)
+        return
+    made = pictures[name] = {state: ImageTk.PhotoImage(image, master=root) for state, image in art.items()}
+    specs = [(state, made[state]) for state in art if state]
+    style.element_create(name, "image", made[""], *specs, border=border, **options)
+
+
+def _round_fields(root, style, px):
+    """Entries and dropdowns as a rounded box with a hairline edge that turns blue while in use (as the search
+    field), with a thin chevron in place of clam's arrow button."""
+    radius, side = px(6), px(6) * 2 + 8
+    art = {"": _pill(side, side, radius, FIELD, OUTLINE),
+           "disabled": _pill(side, side, radius, BAR, OUTLINE),
+           "focus": _pill(side, side, radius, FIELD, BLUE),
+           "active": _pill(side, side, radius, FIELD, mix(OUTLINE, NAVY, 0.25))}
+    _image_element(root, style, "Round.field", art, border=radius + 1, padding=(px(10), px(4), px(6), px(4)),
+                   sticky="nsew")
+    _image_element(root, style, "Round.arrow", {"": _chevron(px(14), MUTED), "disabled": _chevron(px(14), FAINT)},
+                   padding=(px(4), 0, px(4), 0), sticky="")
+    style.layout("TCombobox", [("Round.field", {"sticky": "nsew", "children": [
+        ("Round.arrow", {"side": "right", "sticky": ""}),
+        ("Combobox.padding", {"expand": "1", "sticky": "nsew", "children": [
+            ("Combobox.textarea", {"sticky": "nsew"})]})]})])
+    style.layout("TEntry", [("Round.field", {"sticky": "nsew", "children": [("Entry.padding", {
+        "sticky": "nsew", "children": [("Entry.textarea", {"sticky": "nsew"})]})]})])
+
+
+def _round_bars(root, style, px):
+    """Progress bars and scrollbar thumbs with round ends."""
+    height = px(6)
+    side = height * 2 + 8
+    _image_element(root, style, "Round.Progressbar.trough", {"": _pill(side, height, height // 2, LINE)},
+                   border=(height // 2 + 1, 0), sticky="ew")
+    _image_element(root, style, "Round.Progressbar.pbar", {"": _pill(side, height, height // 2, BLUE)},
+                   border=(height // 2 + 1, 0), sticky="ns")
+    style.layout("Horizontal.TProgressbar", [("Round.Progressbar.trough", {"sticky": "nsew", "children": [
+        ("Round.Progressbar.pbar", {"side": "left", "sticky": "ns"})]})])
+    width = px(8)
+    long = width * 2 + 8
+    _image_element(root, style, "Round.Scrollbar.thumb", {
+        "": _pill(width, long, width // 2, THUMB), "disabled": _pill(width, long, width // 2, THUMB),
+        "pressed": _pill(width, long, width // 2, THUMB_PRESSED),
+        "active": _pill(width, long, width // 2, THUMB_HOVER)}, border=(0, width // 2 + 1), sticky="ns")
+    style.layout("Vertical.TScrollbar", [("Vertical.Scrollbar.trough", {"sticky": "ns", "children": [
+        ("Round.Scrollbar.thumb", {"expand": "1", "sticky": "ns"})]})])
+
+
+ROUND_CLASSES = ("TCombobox", "TEntry", "TProgressbar")
+
+
+def _parent_background(widget):
+    parent = widget.nametowidget(widget.winfo_parent())
+    background = background_of(parent)
+    if not background.startswith("#"):
+        red, green, blue = widget.winfo_rgb(background)
+        background = f"#{red >> 8:02x}{green >> 8:02x}{blue >> 8:02x}"
+    return background.lower()
+
+
+def _fit_round(event):
+    """Give a dropdown, entry or progress bar a style whose background is its parent's colour, so the corners of
+    its rounded picture show what is around it. Styles named on{rrggbb}.TCombobox share the base's layout."""
+    widget = event.widget
+    try:
+        current = str(widget.cget("style")) or widget.winfo_class()
+        if current not in ROUND_CLASSES and not current.startswith("on"):
+            return  # a style of its own, such as the search field
+        base = current.split(".", 1)[1] if current.startswith("on") else current
+        if base not in ROUND_CLASSES:
+            return
+        name = f"on{_parent_background(widget).lstrip('#')}.{base}"
+        style = ttk.Style(widget)
+        style.configure(name, background="#" + name[2:8])
+        style.map(name, background=[])
+        if base == "TProgressbar":
+            style.layout(name, style.layout("Horizontal.TProgressbar"))
+        if name != current:
+            widget.configure(style=name)
+    except (tk.TclError, KeyError, ValueError):
+        pass
+
+
 def apply(root, px):
     """Configure every ttk style for the current theme. Safe to call again after use()."""
     style = ttk.Style(root)
@@ -557,16 +666,17 @@ def apply(root, px):
                         selectforeground=ACCENT_TEXT)
         style.map(field, bordercolor=[("focus", BLUE)], lightcolor=[("focus", SURFACE)],
                   fieldbackground=[("disabled", BAR)], foreground=[("disabled", FAINT)])
-    style.configure("TCombobox", background=SURFACE, arrowcolor=MUTED, arrowsize=px(13))
-    style.map("TCombobox", background=[("disabled", BAR), ("active", HOVER)], arrowcolor=[("disabled", FAINT)],
-              fieldbackground=[("disabled", BAR), ("readonly", SURFACE)],
-              selectbackground=[("readonly", SURFACE)], selectforeground=[("readonly", NAVY)])
+    style.configure("TCombobox", background=SURFACE, arrowcolor=MUTED, arrowsize=px(13), padding=0)
+    style.configure("TEntry", background=SURFACE, padding=0)
+    style.map("TCombobox", background=[], arrowcolor=[("disabled", FAINT)],
+              selectbackground=[("readonly", FIELD)], selectforeground=[("readonly", NAVY)])
+    style.map("TEntry", background=[])
+    _round_fields(root, style, px)
+    _round_bars(root, style, px)
     root.option_add("*TCombobox*Listbox.background", SURFACE)
     root.option_add("*TCombobox*Listbox.foreground", NAVY)
     root.option_add("*TCombobox*Listbox.selectBackground", SELECTED)
     root.option_add("*TCombobox*Listbox.selectForeground", SELECTED_TEXT)
-    style.layout("Vertical.TScrollbar", [("Vertical.Scrollbar.trough", {"sticky": "ns", "children": [
-        ("Vertical.Scrollbar.thumb", {"expand": "1", "sticky": "nswe"})]})])
     style.configure("Vertical.TScrollbar", troughcolor=SURFACE, background=THUMB, bordercolor=SURFACE,
                     lightcolor=THUMB, darkcolor=THUMB, gripcount=0, arrowsize=px(9), relief="flat")
     thumb = [("disabled", SURFACE), ("pressed", THUMB_PRESSED), ("active", THUMB_HOVER)]
@@ -585,6 +695,8 @@ def apply(root, px):
         root.heading_underline = tk.PhotoImage(master=root, width=512, height=4 if sys.platform == "darwin" else 64)
         style.element_create("Underline.heading", "image", root.heading_underline, border=(0, 0, 0, 1), sticky="nsew")
         root.bind_class("TButton", "<Map>", _fit_button, add="+")
+        for name in ROUND_CLASSES:
+            root.bind_class(name, "<Map>", _fit_round, add="+")
     height = root.heading_underline.height()
     root.heading_underline.put(SURFACE, to=(0, 0, 512, height - 1))
     root.heading_underline.put(LINE, to=(0, height - 1, 512, height))
@@ -606,8 +718,8 @@ def apply(root, px):
         ("Treeitem.image", {"side": "left", "sticky": ""}), ("Treeitem.text", {"sticky": "we"})]})])
     style.configure("Group.Treeview", background=SURFACE, fieldbackground=SURFACE, rowheight=px(52))
     style.configure("Group.Treeview.Item", padding=px(7, 0))
-    style.configure("TProgressbar", troughcolor=LINE, background=BLUE, bordercolor=LINE, lightcolor=BLUE,
-                    darkcolor=BLUE, thickness=px(4))
+    style.configure("TProgressbar", background=SURFACE)
+    style.configure("Horizontal.TProgressbar", background=SURFACE)
     style.configure("TSeparator", background=LINE, lightcolor=LINE, darkcolor=LINE, bordercolor=LINE)
     for check in ("TRadiobutton", "TCheckbutton"):
         style.configure(check, indicatorbackground=FIELD, indicatorforeground=BLUE, upperbordercolor=FIELD_LINE,
@@ -684,7 +796,8 @@ def gear_icon(side, colour, background):
     import math
     fine = 8
     size = side * fine
-    image = Image.new("RGB", (size, size), background)
+    clear = ImageColor.getrgb(colour)[:3] + (0,)  # see-through, so it sits on the button's hover fill too
+    image = Image.new("RGBA", (size, size), clear)
     pen = ImageDraw.Draw(image)
     middle, outer, inner = size / 2, size * 0.47, size * 0.34
     points = []
@@ -695,7 +808,7 @@ def gear_icon(side, colour, background):
             points.append((middle + radius * math.cos(angle), middle + radius * math.sin(angle)))
     pen.polygon(points, fill=colour)
     hole = size * 0.15
-    pen.ellipse((middle - hole, middle - hole, middle + hole, middle + hole), fill=background)
+    pen.ellipse((middle - hole, middle - hole, middle + hole, middle + hole), fill=clear)
     return image.resize((side, side), Image.Resampling.LANCZOS)
 
 
