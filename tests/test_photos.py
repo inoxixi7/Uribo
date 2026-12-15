@@ -352,7 +352,10 @@ class PhotoUITests(unittest.TestCase):
             ui.view = "photos"
             ui.render()
             window.update()
-            self.assertTrue(ui.photo_panel.winfo_manager())
+            # No photos yet: the whole page takes files, with 选择文件… in the middle of it.
+            self.assertEqual((ui.drop_page.winfo_manager(), ui.photo_panel.winfo_manager()), ("grid", ""))
+            self.assertEqual(ui.drop_page.title["text"], "这台 iPod 上还没有照片")
+            self.assertEqual([b["text"] for b in ui.drop_page.buttons.winfo_children()], ["选择文件…"])
 
             with patch.object(app, "BACKUPS", backups), \
                  patch.object(app.messagebox, "showerror") as show_err:
@@ -364,6 +367,7 @@ class PhotoUITests(unittest.TestCase):
                     diag=lambda: f"busy={ui.busy} status={ui.status.get()!r} err={show_err.call_args_list!r} lib={ui.photo_lib!r}",
                 )
                 show_err.assert_not_called()
+                self.assertEqual((ui.drop_page.winfo_manager(), ui.photo_panel.winfo_manager()), ("", "grid"))
                 self.assertEqual(len(ui.photo_panel.cards), 2)
                 self.assertEqual(ui.transfer_panel.state, "finished")
                 self.assertIn("2 张照片", ui.transfer_panel.detail.cget("text"))

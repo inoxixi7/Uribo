@@ -18,6 +18,8 @@ from send_sheet import SendSheet
 class SheetWindow(unittest.TestCase):
     """A main window with a test iPod loaded, and helpers to wait, find the sheet and fill the music library."""
 
+    MODEL = None  # the catalog number the test iPod reports (MC293, a classic, has video and photos)
+
     def setUp(self):
         # Tk objects left by earlier tests are collected here, on the interface thread: a collection that
         # happened to run in a send's worker thread would delete them from the wrong thread and crash Tcl.
@@ -25,7 +27,7 @@ class SheetWindow(unittest.TestCase):
         self.tmp = TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.site = Path(self.tmp.name).resolve()
-        self.device = mock_device(self.site / "IPC3")
+        self.device = mock_device(self.site / "IPC3", model=self.MODEL)
         self.window = app.TkinterDnD.Tk()
         self.addCleanup(self._close)
         self.ui = app.App(self.window, settings=self.site / "settings" / "settings.json")

@@ -1,7 +1,7 @@
 """The dark bar of actions that appears at the foot of a page while something is selected.
 
 Nothing selected, nothing to send: the bar is the only place the actions on a selection live (传到 iPod,
-加入歌单, 试听 on the library; the iPod's own ones later). It says what is selected on the left and holds the
+加入歌单, 试听 on the library; 加入 iPod 歌单, 拷回电脑, 改信息 / 封面, 从 iPod 删除 on the iPod). It says what is selected on the left and holds the
 actions on the right, the main one in blue, and ✕ to clear the selection.
 """
 
@@ -31,6 +31,8 @@ class SelectionBar(tk.Canvas):
         self.bind("<Configure>", self._paint)
 
     def _paint(self, _=None):
+        if not self.winfo_exists():
+            return
         px = self.px
         width, height = max(self.winfo_width(), px(40)), max(self.winfo_height(), px(40))
         image = theme.rounded(width, height, px(12), theme.DOCK, self.background)
@@ -43,7 +45,8 @@ class SelectionBar(tk.Canvas):
         self.itemconfigure(self.window, width=width - 2 * inset)
 
     def show(self, title, detail, actions):
-        """actions: (label, command, accent, enabled) from left to right."""
+        """actions: (label, command, accent, enabled) from left to right; accent is True for the main action
+        (blue) or "danger" for one that deletes (red)."""
         self.title.configure(text=title)
         self.detail.configure(text=detail)
         labels = tuple(label for label, *_ in actions)
@@ -53,7 +56,8 @@ class SelectionBar(tk.Canvas):
             self.buttons = {}
             for label, _, accent, _ in reversed(actions):  # the style is set once: on its first <Map> it is
                 # redrawn for the dark bar (theme._fit_button), and setting it again would undo that
-                button = ttk.Button(self.inner, text=label, style="Accent.TButton" if accent else "Dock.TButton")
+                style = "Danger.TButton" if accent == "danger" else "Accent.TButton" if accent else "Dock.TButton"
+                button = ttk.Button(self.inner, text=label, style=style)
                 button.pack(side="right", padx=self.px(8, 0))  # left of ✕, packed first, in reverse order
                 self.buttons[label] = button
             self.labels = labels
@@ -61,7 +65,7 @@ class SelectionBar(tk.Canvas):
             self.buttons[label].configure(command=command, state="normal" if enabled else "disabled")
         if not self.winfo_ismapped():
             self.grid()
-        self.after_idle(self._paint)
+        self.winfo_toplevel().after_idle(self._paint)  # held by the window, which cancels it if it closes first
 
     def hide(self):
         self.grid_remove()

@@ -334,8 +334,7 @@ class PlaybackAndSubtitlePreviewUITests(unittest.TestCase):
             self.assertEqual(len(ui.rows), 1)
             ui.tree.selection_set("0")
             window.update()
-            self.assertEqual(ui.play_button["text"], "▶ 试听")
-            self.assertEqual(str(ui.play_button["state"]), "normal")
+            self.assertEqual(ui.selection_bar.title["text"], "已选 1 首")
 
             with patch.object(mp.system, "WINDOWS", False), patch.object(mp.system, "MAC", False):
                 ui.play_selected()
@@ -358,7 +357,7 @@ class PlaybackAndSubtitlePreviewUITests(unittest.TestCase):
             self.assertEqual(len(ui.rows), 1)
             ui.tree.selection_set("0")
             window.update()
-            self.assertEqual(ui.play_button["text"], "▶ 试看")
+            self.assertEqual(ui.selection_bar.title["text"], "已选 1 项")
             with patch.object(mp.system, "WINDOWS", False), patch.object(mp.system, "MAC", False):
                 ui.play_selected()
                 self.assertIsInstance(ui._video_dialog, mp.VideoPreviewDialog)

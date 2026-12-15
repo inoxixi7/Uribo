@@ -82,8 +82,13 @@ class BrowseTests(unittest.TestCase):
         column = [tree.heading(c, "text") for c in tree["columns"]].index("歌名")
         return [tree.item(i, "values")[column] for i in tree.get_children()]
 
-    def flow(self):
-        return [item[0] for item in self.ui.flow.items], self.ui.flow.items[self.ui.flow.target][0]
+    def albums(self):
+        """The albums in the grid of covers on the iPod's music page."""
+        return [album.title for album in self.ui.ipod_grid.albums]
+
+    def open(self, name):
+        self.ui.open_ipod_album(next(a for a in self.ui.ipod_grid.albums if a.key == name))
+        self.window.update()
 
     def test_device_covers_are_read_small_now_and_large_on_demand(self):
         device = Device.open(self.root)
@@ -99,81 +104,98 @@ class BrowseTests(unittest.TestCase):
                 self.assertGreater(red, 240)
                 self.assertLess(green + blue, 20)
         ui = self.ui
-        # The large pictures are read in the background as soon as the strip shows them, so they may already be here.
         self.assertEqual(set(ui.covers), with_art)
         ui.set_browse("album")
-        self.pick("甲")
+        self.window.update()
+        album = next(a for a in ui.ipod_grid.albums if a.key == "甲")
+        # The grid reads the large picture of a cover it shows; while a transfer runs, it makes do with the small one.
+        self.assertEqual(ui._grid_cover(album, 140).size, (320, 320))
+        ui.busy = True
+        self.assertEqual(ui._grid_cover(album, 140).size, (128, 128))
+        ui.busy = False
+        self.assertIsNone(ui._grid_cover(next(a for a in ui.ipod_grid.albums if a.key == "乙"), 140))
         deadline = time.monotonic() + 10
-        while not ui.sharp_covers and time.monotonic() < deadline:
+        while "甲" not in ui.ipod_grid.covers and time.monotonic() < deadline:
             self.window.update()
             time.sleep(0.01)
-        self.assertEqual({a: i.size for a, i in ui.sharp_covers.items()}, {a: (320, 320) for a in with_art})
-        self.assertEqual(ui.cover_pending, set())
-        ui.busy = True
-        ui.sharp_covers.clear()
-        ui._want_covers(with_art)
-        self.assertEqual(ui.cover_pending, set())
-        ui.busy = False
+        self.assertIn("甲", ui.ipod_grid.covers)
         (self.root / "iPod_Control/Artwork/ArtworkDB").write_bytes(b"damaged")
         self.assertEqual(device_covers(device), ({}, {}))
 
-    def test_albums_artists_cover_strip_and_search(self):
+    def test_albums_artists_and_songs_browse_as_the_library_does(self):
         ui = self.ui
         self.assertEqual((ui.browse, self.titles(), ui.counter["text"]), ("all", ["一", "二", "三"], "3 首"))
-        self.assertEqual((ui.group_pane.winfo_ismapped(), ui.flow.winfo_ismapped()), (0, 1))
-        self.assertEqual((self.flow(), ui.tree.selection()), ((["乙", "甲"], "乙"), ()))
-        ui.tree.selection_set("1")
-        self.window.update()
-        self.assertEqual((ui.album, self.flow()[1], self.titles()), ("甲", "甲", ["一", "二", "三"]))
-        ui.flow.step(-1)
-        self.window.update()
-        self.assertEqual((ui.album, self.flow()[1], ui.tree.selection(), self.titles()), ("乙", "乙", ("2",), ["一", "二", "三"]))
+        self.assertEqual((ui.group_pane.winfo_ismapped(), ui.ipod_grid.winfo_ismapped()), (0, 0))
         ui.search.set("一")
         ui.render()
-        self.assertEqual((self.flow(), self.titles()), ((["甲"], "甲"), ["一"]))
-        ui.search.set("没有")
-        ui.render()
-        self.window.update()
-        self.assertFalse(ui.flow.winfo_ismapped())
+        self.assertEqual(self.titles(), ["一"])
         ui.search.set("")
         ui.set_browse("album")
         self.window.update()
-        self.assertTrue(ui.group_pane.winfo_ismapped() and ui.flow.winfo_ismapped())
-        self.assertEqual((ui.group_keys, ui.album, self.flow()), (["乙", "甲"], "乙", (["乙", "甲"], "乙")))
-        self.assertIn("歌手甲 · 2 首", ui.groups.item(ui.groups.get_children()[1], "text"))
-        self.assertEqual((self.titles(), ui.counter["text"]), (["三"], "2 张专辑 · 3 首"))  # the page, not the album
-        self.pick("甲")
-        self.assertEqual((self.titles(), self.flow()[1]), (["一", "二"], "甲"))
-        ui.flow.step(-1)
+        # 专辑: the covers in a grid, as on the library's page, with no list beside them and no table under them.
+        self.assertEqual((ui.ipod_grid.winfo_ismapped(), ui.group_pane.winfo_ismapped(), ui.tree.winfo_ismapped()),
+                         (1, 0, 0))
+        self.assertEqual((self.albums(), ui.counter["text"]), (["乙", "甲"], "2 张专辑 · 3 首"))
+        self.assertEqual(ui.ipod_grid.albums[1].artist, "歌手甲")
+        self.open("甲")
+        self.assertEqual((ui.ipod_grid.winfo_ismapped(), ui.album_head.winfo_ismapped(), ui.album_title["text"]),
+                         (0, 1, "甲"))
+        self.assertEqual((self.titles(), ui.counter["text"]), (["一", "二"], "2 张专辑 · 3 首"))  # the page, not the album
+        ui.close_ipod_album()
         self.window.update()
-        self.assertEqual((ui.album, self.titles()), ("乙", ["三"]))
-        self.assertEqual(ui.groups.index(ui.groups.selection()[0]), 0)
-        ui.flow.step(-1)
-        self.assertEqual(ui.album, "乙")
+        self.assertEqual((ui.ipod_grid.winfo_ismapped(), ui.album_head.winfo_ismapped()), (1, 0))
         ui.search.set("二")
         ui.render()
-        self.assertEqual((ui.group_keys, ui.album, self.titles()), (["甲"], "甲", ["二"]))
+        self.assertEqual(self.albums(), ["甲"])
         ui.search.set("没有")
         ui.render()
-        self.assertEqual((ui.group_keys, ui.album, self.titles(), ui.flow.items), ([], None, [], []))
+        self.assertEqual(self.albums(), [])
         ui.search.set("")
         ui.set_browse("artist")
-        self.assertEqual((ui.group_keys, ui.group, self.flow(), self.titles()),
-                         ([None, "歌手乙", "歌手甲"], None, (["乙", "甲"], "乙"), ["三"]))
+        self.window.update()
+        self.assertEqual((ui.group_keys, ui.group, self.titles(), ui.ipod_grid.winfo_ismapped()),
+                         ([None, "歌手乙", "歌手甲"], None, ["三"], 0))
         self.pick("歌手甲")
-        self.assertEqual((ui.group, self.flow(), self.titles()), ("歌手甲", (["甲"], "甲"), ["一", "二"]))
-        self.pick(None)
-        self.assertEqual(self.flow()[0], ["乙", "甲"])
+        self.assertEqual((ui.group, self.titles()), ("歌手甲", ["一", "二"]))
         ui.set_browse("all")
         self.window.update()
-        self.assertEqual((ui.group_pane.winfo_ismapped(), ui.flow.winfo_ismapped()), (0, 1))
-        self.assertEqual((ui.group, ui.album, self.titles(), ui.counter["text"]), (None, "乙", ["一", "二", "三"], "3 首"))
-        ui.view = "photos"  # no albums to look at there: neither the segments nor the strip
+        self.assertEqual((ui.group_pane.winfo_ismapped(), ui.group, self.titles(), ui.counter["text"]),
+                         (0, None, ["一", "二", "三"], "3 首"))
+        ui.view = "photos"  # no albums to look at there: no segments
         ui.render()
         self.window.update()
-        self.assertFalse(ui.segments.winfo_ismapped() or ui.flow.winfo_ismapped())
+        self.assertFalse(ui.segments.winfo_ismapped())
         ui.view = "library"
         ui.set_browse("album")
+
+    def test_albums_picked_in_the_grid_are_what_the_bar_acts_on(self):
+        ui = self.ui
+        ui.set_browse("album")
+        self.window.update()
+        self.assertFalse(ui.selection_bar.winfo_ismapped())
+        ui.ipod_grid.pick(["甲"])
+        ui._show_selection()
+        self.window.update()
+        self.assertEqual(sorted(t.title for t in ui.selected()), ["一", "二"])
+        self.assertEqual(ui.selection_bar.title["text"], "已选 1 张专辑（2 首）")
+        self.assertEqual(list(ui.selection_bar.buttons), ["从 iPod 删除", "改信息 / 封面 ▾", "拷回电脑", "加入 iPod 歌单 ▾"])
+        self.assertTrue(str(ui.selection_bar.buttons["从 iPod 删除"]["style"]).endswith("Danger.TButton"))
+        with patch.object(app.messagebox, "askyesno", return_value=False) as ask:
+            ui.selection_bar.buttons["从 iPod 删除"].invoke()
+            self.settle()
+        ask.assert_called_once()  # deleting asks first; no is no
+        self.assertIn("一", ask.call_args.args[1])
+        self.assertEqual(len(ui.device.library.snapshot.tracks), 3)
+        ui._clear_selection()
+        self.assertEqual((ui.ipod_grid.picked, ui.selection_bar.winfo_ismapped()), ([], 0))
+        self.open("乙")
+        ui.tree.selection_set("0")
+        self.window.update()
+        self.assertEqual(([t.title for t in ui.selected()], ui.selection_bar.title["text"]), (["三"], "已选 1 首"))
+        ui.device = replace(ui.device, readonly_reason="unsigned")
+        ui._show_selection()
+        self.assertEqual((ui.selection_bar.detail["text"], str(ui.selection_bar.buttons["从 iPod 删除"]["state"])),
+                         ("这台 iPod 现在只读", "disabled"))
 
     def test_playlist_reordering_waits_for_the_whole_list(self):
         ui = self.ui
@@ -291,14 +313,14 @@ class BrowseTests(unittest.TestCase):
         ui.set_theme("light")
         ui.settings = saved
         ui.tree.selection_set("0")
-        old_tree, old_flow = ui.tree, ui.flow
+        old_tree, old_grid = ui.tree, ui.ipod_grid
         ui.search.set("一")
         ui.set_theme("dark")
         self.window.update()
-        self.assertEqual((theme.CURRENT, theme.SURFACE, old_tree.winfo_exists(), old_flow.winfo_exists()),
+        self.assertEqual((theme.CURRENT, theme.SURFACE, old_tree.winfo_exists(), old_grid.winfo_exists()),
                          ("dark", theme.PALETTES["dark"]["SURFACE"], 0, 0))
-        self.assertEqual((ui.tree["style"], str(ui.flow["bg"]), str(ui.heading["bg"]), self.titles(), self.flow()),
-                         ("", theme.FLOW, theme.SURFACE, ["一"], (["甲"], "甲")))
+        self.assertEqual((ui.tree["style"], str(ui.ipod_grid.canvas["bg"]), str(ui.heading["bg"]), self.titles(), ui.album),
+                         ("", theme.SURFACE, theme.SURFACE, ["一"], "甲"))
         ui.search.set("")
         ui.render()
         self.assertEqual((ui.album, self.titles()), ("甲", ["一", "二"]))
@@ -332,54 +354,6 @@ class BrowseTests(unittest.TestCase):
         for timer in window.tk.call("after", "info"):
             window.after_cancel(timer)
 
-    def test_leaning_covers_are_drawn_in_the_background(self):
-        ui = self.ui
-        ui.set_browse("album")
-        self.window.update()
-        flow = ui.flow
-        self.assertIn(("front", ), {name[1:2] for name in flow.cache})
-        stand_in = flow._image(0, "right", 64)
-        self.assertIs(stand_in, flow.stand_ins["right", 64])
-        deadline = time.monotonic() + 10
-        while (flow.pending or not flow.finished.empty() or ui.cover_pending) and time.monotonic() < deadline:
-            self.window.update()
-            time.sleep(0.01)
-        self.assertEqual(flow.pending, set())
-        kinds = {name[1] for name in flow.cache}
-        self.assertEqual(kinds, {"front", "left", "right"})
-        self.assertIsNot(flow._image(0, "right", 64), stand_in)
-        ready = dict(flow.cache)
-        flow.step(1)
-        self.window.update()
-        self.assertTrue(all(flow.cache[name] is picture for name, picture in ready.items()))
-        flow.forget()
-        self.assertEqual((flow.cache, flow.pending), ({}, set()))
-        flow._image(0, "left", 64)
-        stale = next(iter(flow.pending))
-        flow.forget()
-        flow.finished.put((stale, ready[next(n for n in ready if n[1] == "left")][1]))
-        flow._collect()
-        self.assertEqual(flow.cache, {})
-
-    def test_cache_eviction_keeps_active_frame_covers(self):
-        flow = self.ui.flow
-        # Leaning covers are drawn in the background; wait until the frame on screen is complete.
-        end = time.monotonic() + 10
-        while True:
-            flow.redraw()
-            self.window.update()
-            if (not flow.pending and flow.finished.empty() and flow.collector is None
-                    and flow._frame_keys <= set(flow.cache)) or time.monotonic() > end:
-                break
-            time.sleep(0.02)
-        active = set(flow._frame_keys)
-        self.assertTrue(active)
-        for i in range(720):
-            flow.cache[("dummy", i, 64)] = (1, f"img-{i}")
-        flow._trim_cache()
-        self.assertLessEqual(len(flow.cache), 550 + len(active))
-        self.assertTrue(active <= set(flow.cache))
-
     def test_an_album_is_listed_in_track_order_with_numbers(self):
         ui = self.ui
         def numbers():
@@ -396,8 +370,9 @@ class BrowseTests(unittest.TestCase):
         renumber({"一": (1, 2), "二": (1, 1), "三": (0, 0)})
         self.assertEqual(self.titles(), ["一", "二", "三"])
         ui.set_browse("album")
+        self.open("乙")
         self.assertEqual((ui.tree.heading("0", "text"), self.titles(), numbers()), ("#", ["三"], [""]))
-        self.pick("甲")
+        self.open("甲")
         self.assertEqual((self.titles(), numbers()), (["二", "一"], ["1", "2"]))
         ui.tree.selection_set("0")
         self.assertEqual([t.title for t in ui.selected()], ["二"])
@@ -427,17 +402,16 @@ class BrowseTests(unittest.TestCase):
         ui.covers = {10000 + i: thumb for i in range(count)}
         ui.cover_thumbs = {10000 + i: thumb for i in range(count)}
         ui.cover_reads = {}
-        ui.sharp_covers = {}
         ui.cover_images = {}
         ui.group_shown = None
         ui.device = replace(
             ui.device,
             library=type("FakeLib", (), {"snapshot": replace(ui.device.library.snapshot, tracks=fake_tracks)})(),
         )
-        ui.set_browse("album")
+        ui.set_browse("artist")
         self.window.update()
 
-        self.assertEqual(len(ui.groups.get_children()), count)
+        self.assertEqual(len(ui.groups.get_children()), count + 1)  # and 全部艺人 on top
         self.assertGreater(len(ui.cover_images), 0)
         self.assertLessEqual(len(ui.cover_images), 200)
 
@@ -463,3 +437,21 @@ class BrowseTests(unittest.TestCase):
         self.assertIs(theme.safe_photo(bad, self.window, fallback="fb"), "fb")
         huge = type("HugeImg", (), {"size": (9999, 9999), "mode": "RGB"})()
         self.assertIs(theme.safe_photo(huge, self.window, fallback="fb"), "fb")
+
+        # The grid of 6,000 covers holds Tk images only for the cards near the view, however far it is scrolled.
+        import album_grid
+        ui.set_browse("album")
+        self.window.update()
+        grid = ui.ipod_grid
+        self.assertEqual(len(grid.albums), count)
+        for frac in (0.0, 0.3, 0.6, 0.99):
+            grid.canvas.yview_moveto(frac)
+            grid._want_visible_covers()
+            end = time.monotonic() + 10
+            while grid.cover_wanted and time.monotonic() < end:
+                self.window.update()
+                time.sleep(0.01)
+            grid._want_visible_covers()
+            self.assertLessEqual(len(grid.covers), album_grid.KEEP)
+            self.assertLessEqual(len(grid.blanks), album_grid.KEEP)
+        self.assertGreater(len(grid.covers), 0)

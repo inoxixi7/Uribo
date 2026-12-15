@@ -1,7 +1,7 @@
 import ctypes
 import gc
 import json
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from pathlib import Path
 from queue import Empty, Queue
 import shutil
@@ -21,7 +21,6 @@ from PIL import Image, ImageTk
 from tkinterdnd2 import TkinterDnD  # noqa: F401  (the tests create their windows through app.TkinterDnD)
 from audio_convert import DEFAULT_LOSSLESS_MODE, LOSSLESS_MODES
 from cover_dialog import BatchCoverDialog, CoverSearchDialog
-from coverflow import CoverFlow
 from device_identity import describe
 import device_backup
 import diagnostics
@@ -31,12 +30,15 @@ import dialogs
 from duplicates import DEFAULT_DUPLICATE_MODE, DUPLICATE_MODES, DuplicateResolutionDialog, find_duplicates
 import encoders
 import mac_update
-from import_dialog import (ALL_MEDIA_TYPES, AUDIO_TYPES, ImportDialog, MEDIA_KIND_NAMES, NewPlaylist, playlist_targets)
+from import_dialog import (ALL_MEDIA_TYPES, AUDIO_TYPES, ImportDialog, MEDIA_KIND_NAMES, NewPlaylist, VIDEO_TYPES,
+                           playlist_targets)
 from media_player import AudioPlayer, ChunkedPlayback, VideoPreviewDialog, format_clock
 import native_photos
 from online_covers import AlbumTarget, normalize_region
 from photo_panel import PhotoPanel
 from local_panel import LocalLibraryPanel
+from album_grid import AlbumGrid
+from drop_page import DropPage
 from playlist_files import PLAYLIST_TYPES, is_playlist_file, read_playlist, unique_playlist_name
 from podcast_dialog import PodcastFeedDialog
 from ratings import RatingMixin
@@ -182,6 +184,16 @@ def collect_garbage():
             return
 
 
+@dataclass(frozen=True)
+class IpodAlbum:
+    """An album on the iPod, as the grid of covers draws it."""
+    key: str
+    title: str
+    artist: str
+    tracks: tuple
+    art: int  # artwork id of its cover, 0 without one
+
+
 class App(RatingMixin):
     def __init__(self, window, browse="all", settings=None, check_updates=False, watch_devices=False):
         """settings is the file that remembers the theme and browsing mode. Without it nothing is read or saved.
@@ -282,7 +294,6 @@ class App(RatingMixin):
         self._play_dragging = False
         self._video_dialog = None
         self.group = self.album = None
-        self.album_rows = {}
         self.group_keys = []
         self.group_shown = None
         self.group_arts = {}
@@ -290,13 +301,12 @@ class App(RatingMixin):
         self.group_loaded_iids = set()
         self.group_paint_after = None
         self.group_full = {}  # complete texts of the album-list rows that are cut
-        self.covers, self.cover_reads, self.sharp_covers, self.cover_thumbs = {}, {}, {}, {}
+        self.covers, self.cover_reads, self.cover_thumbs = {}, {}, {}
         self.nav_shown = self.columns_shown = self.usage = None
         self.listening = {}
         self.pending_ratings = {}
         self.rating_timer = self.hover_row = self._slot_glyphs = None
         self.cover_images = {}
-        self.cover_pending = set()
         self.cover_stamp = 0
         self.cover_lock = Lock()
         self.busy = False
@@ -344,7 +354,7 @@ class App(RatingMixin):
         body.columnconfigure(0, weight=1)
         body.rowconfigure(2, weight=1)
         head = tk.Frame(body, bg=theme.SURFACE)
-        head.grid(row=0, sticky="ew")
+        head.grid(row=0, sticky="ew", pady=px(0, 14))
         # The title row: what this page is and how many, then how to look at it (专辑 / 艺人 / 歌曲, the same on
         # both sides), and at the right the page's own search and its ⋯ menu.
         self.heading = tk.Label(head, font=(theme.DISPLAY, 22, "bold"), bg=theme.SURFACE, fg=theme.NAVY)
@@ -359,20 +369,14 @@ class App(RatingMixin):
         self.find_hint = theme.Placeholder(self.find, self.search, tr("搜索资料库"), px,
                                            background=theme.FIELD, inset=13)
         self.media_tools = tools = tk.Frame(body, bg=theme.SURFACE)
-        tools.grid(row=1, sticky="ew", pady=px(14, 9))
+        tools.grid(row=1, sticky="ew", pady=px(0, 9))
         tools.columnconfigure(0, weight=1)
-        self.play_button = ttk.Button(tools, text=tr("▶ 试听"), command=self.play_selected)
-        self.play_button.grid(row=0, column=2, padx=px(8, 0))
-        self.actions = ttk.Button(tools, text=tr("选中项操作 ▾"), command=self.action_menu)
-        self.actions.grid(row=0, column=3, padx=px(6, 0))
         self.list_bar = tk.Frame(tools, bg=theme.SURFACE)
         self.list_bar.grid(row=0, column=0, sticky="w")
         for label, func in ((tr("上移"), lambda: self.manage_list("up")), (tr("下移"), lambda: self.manage_list("down")),
                             (tr("移出歌单"), lambda: self.change_playlist(self.view, True)),
                             (tr("改名"), lambda: self.manage_list("rename")), (tr("删除歌单"), lambda: self.manage_list("delete"))):
             ttk.Button(self.list_bar, text=label, style="Tool.TButton", command=func).pack(side="left", padx=px(0, 5))
-        self.add_to_list = ttk.Button(tools, text=tr("加入歌单 ▾"), command=self.playlist_menu)
-        self.add_to_list.grid(row=0, column=0, sticky="w")
         self.media_content = content = tk.Frame(body, bg=theme.SURFACE)
         content.grid(row=2, sticky="nsew")
         content.columnconfigure(1, weight=1)
@@ -398,6 +402,10 @@ class App(RatingMixin):
         self.local_panel.mode = self.local_browse
         self.local_panel.grid(row=1, rowspan=2, sticky="nsew")
         self.local_panel.grid_remove()
+        # The audiobooks, podcasts, videos and photos pages while the iPod has none: one drop zone.
+        self.drop_page = DropPage(body, px, on_drop=self.drop_files)
+        self.drop_page.grid(row=1, rowspan=2, sticky="nsew")
+        self.drop_page.grid_remove()
         self.group_pane = tk.Frame(content, bg=theme.LINE, padx=1, pady=1, width=px(236))
         self.group_pane.grid(row=0, column=0, sticky="nsew", padx=px(0, 10))
         self.group_pane.grid_propagate(False)
@@ -418,13 +426,27 @@ class App(RatingMixin):
         theme.hover_rows(self.groups, theme.STRIPE)
         theme.cell_tips(self.groups, px, text=lambda row, _column: self.group_full.get(row, ""))
         self.no_cover = ImageTk.PhotoImage(theme.blank_cover(px(40)), master=w)
-        right = tk.Frame(content, bg=theme.SURFACE)
+        # 专辑 on the iPod's music: the same grid of covers as the library; an album opens over its songs.
+        self.ipod_grid = AlbumGrid(content, px, read_cover=self._grid_cover, on_open=self.open_ipod_album,
+                                   on_pick=self._show_selection, on_context=lambda e, _: self.action_menu(e.x_root, e.y_root),
+                                   empty=lambda: tr("没有匹配的专辑") if self.search.get().strip() else tr("这里还没有歌曲"))
+        self.ipod_grid.grid(row=0, column=0, columnspan=2, sticky="nsew")
+        self.ipod_grid.grid_remove()
+        self.album_open = False  # an album opened from the grid, its songs listed in place of the covers
+        self.media_right = right = tk.Frame(content, bg=theme.SURFACE)
         right.grid(row=0, column=1, sticky="nsew")
         right.columnconfigure(0, weight=1)
         right.rowconfigure(1, weight=1)
-        self.flow = CoverFlow(right, px, picture=self._flow_picture, on_pick=self.choose_album, wanted=self._want_covers)
-        self.flow.grid(row=0, sticky="ew", pady=px(0, 10))
-        content.bind("<Configure>", self._fit_flow, add="+")
+        self.album_head = head = tk.Frame(right, bg=theme.SURFACE)
+        head.grid(row=0, sticky="ew", pady=px(0, 12))
+        head.columnconfigure(1, weight=1)
+        self.album_back = ttk.Button(head, text=tr("← 返回专辑"), style="Tool.TButton", command=self.close_ipod_album)
+        self.album_back.grid(row=0, column=0, rowspan=2, sticky="w", padx=px(0, 14))
+        self.album_title = tk.Label(head, bg=theme.SURFACE, fg=theme.NAVY, font=(theme.DISPLAY, 16, "bold"), anchor="w")
+        self.album_title.grid(row=0, column=1, sticky="w")
+        self.album_detail = tk.Label(head, bg=theme.SURFACE, fg=theme.MUTED, font=(theme.FONT, 10), anchor="w")
+        self.album_detail.grid(row=1, column=1, sticky="w")
+        head.grid_remove()
         holder = tk.Frame(right, bg=theme.LINE, padx=1, pady=1)
         holder.grid(row=1, sticky="nsew")
         holder.columnconfigure(0, weight=1)
@@ -522,18 +544,6 @@ class App(RatingMixin):
         self.update_dot = tk.Label(links, text="●", bg=theme.BAR, fg=theme.ALERT, font=(theme.FONT, 7))
         self.update_dot.bind("<Button-1>", lambda _: self.open_versions())
         self._offer_update()
-
-    def _fit_flow(self, event=None):
-        """Let the cover strip shrink in a short window so that the song table keeps about seven rows."""
-        if event is not None and event.widget is not self.media_content:
-            return
-        room = self.media_content.winfo_height()
-        if room <= 1:
-            return
-        px = self.px
-        height = max(px(104), min(px(236), room - px(10) - px(262)))
-        if int(self.flow.cget("height")) != height:
-            self.flow.configure(height=height)
 
     def _search_changed(self, *_):
         if self.search_after:
@@ -641,13 +651,6 @@ class App(RatingMixin):
                     elif kind == "volumes":
                         self._looking_at_volumes = False
                         self._volumes_changed(*data)
-                    elif kind == "cover":
-                        stamp, art, image = data
-                        self.cover_pending.discard(art)
-                        if stamp == self.cover_stamp and image is not None:
-                            self.sharp_covers[art] = image
-                            if image:
-                                self.flow.refresh(art)
                     else:
                         self.busy = False
                         self._end_progress()
@@ -680,14 +683,6 @@ class App(RatingMixin):
         self.eject_button.configure(state="normal" if can_eject else "disabled")
         self.transfer_panel.set_eject_state(can_eject)
         selected = bool(self.tree.selection())
-        self.add_to_list.configure(state="normal" if writable and selected else "disabled")
-        sel_items = self.selected() if self.view != "photos" else []
-        first_sel = sel_items[0] if sel_items else None
-        sel_is_video = bool(first_sel is not None and is_video(first_sel))
-        self.play_button.configure(
-            text=tr("▶ 试看") if sel_is_video else tr("▶ 试听"),
-            state="normal" if (not self.busy and bool(sel_items)) else "disabled",
-        )
         for i, button in enumerate(self.list_bar.winfo_children()):
             # Reordering works on the whole playlist, so it waits until the album or artist filter is cleared.
             button.configure(state="normal" if writable and (i >= 3 or selected) and (i >= 2 or self.browse == "all")
@@ -865,10 +860,9 @@ class App(RatingMixin):
             if covers_bundle is not None:
                 self._clear_group_cover_images()
                 self.covers, self.cover_reads, self.cover_thumbs = covers_bundle
-                self.sharp_covers, self.cover_images = {}, {}
-                self.cover_pending.clear()
+                self.cover_images = {}
                 self.cover_stamp += 1
-                self.flow.forget()
+                self.ipod_grid.forget_covers()
             self.render()
             message = status or tr("曲库已读取。")
             if not status and device.profile and not device.profile.proven:
@@ -1183,12 +1177,6 @@ class App(RatingMixin):
 
     def _picked(self, _):
         self._buttons()
-        chosen = self.tree.selection()
-        if self.album_rows and chosen and chosen[0] in self.rows:
-            album = self.rows[chosen[0]][0].album.strip()
-            if album != self.album and album in self.album_rows:
-                self.album = album
-                self.flow.show(self.flow.items, album)
 
     def choose_group(self, _):
         chosen = self.groups.selection()
@@ -1208,13 +1196,6 @@ class App(RatingMixin):
         self.album = album
         if self.browse != "all":
             self.render()
-        elif album in self.album_rows:
-            # The whole list stays in view: bring the album forward and jump to its first song.
-            self.flow.show(self.flow.items, album)
-            row = self.album_rows[album]
-            if self.tree.exists(row):
-                self.tree.selection_set(row)
-                self.tree.see(row)
 
     def _albums(self, rows):
         found = {}
@@ -1227,11 +1208,10 @@ class App(RatingMixin):
         artists = {t.artist.strip() for t in tracks}
         return ((artists.pop() or tr("未知艺人")) if len(artists) == 1 else tr("多位艺人")) + tr(" · {n} 首", n=len(tracks))
 
-    def _show_strip(self, albums):
+    def _front_album(self, albums):
+        """Keep the album shown if it is still there, else the first."""
         if self.album not in albums:
             self.album = next(iter(albums), None)
-        self.flow.show([(name, name or tr("未知专辑"), self._album_detail([row[0] for row in members]),
-                         self._art([row[0] for row in members])) for name, members in albums.items()], self.album)
 
     def _art(self, tracks):
         return next((t.artwork_id for t in tracks if t.artwork_id in self.covers), 0)
@@ -1326,34 +1306,8 @@ class App(RatingMixin):
                         self.group_loaded_iids.discard(iid)
                 self.cover_images.pop(art, None)
 
-    def _flow_picture(self, art):
-        if self.sharp_covers.get(art):
-            return self.sharp_covers[art], 2
-        return (self.covers[art], 1) if art in self.covers else None
-
-    def _want_covers(self, arts):
-        """Read the large version of covers that are on screen, in the background and only while idle."""
-        dev = self.device
-        missing = [a for a in dict.fromkeys(arts) if a in self.cover_reads and a not in self.sharp_covers
-                   and a not in self.cover_pending]
-        if not missing or self.busy or not dev:
-            return
-        self.cover_pending.update(missing)
-        stamp, reads = self.cover_stamp, self.cover_reads
-        def worker():
-            for art in missing:
-                image = None
-                with self.cover_lock:
-                    if not self.busy and stamp == self.cover_stamp:
-                        try:
-                            image = load_cover(dev.root, reads[art])
-                        except Exception:
-                            image = False  # unreadable, so do not ask again
-                self.events.put(("cover", (stamp, art, image)))
-        Thread(target=worker, daemon=True).start()
-
     def _show_groups(self, rows, signature):
-        """Fill the left list with artists or albums, then lay the albums out in the cover strip.
+        """Fill the left list with artists or albums, and keep one album in front.
 
         Returns the rows of the album in front.
         """
@@ -1397,7 +1351,7 @@ class App(RatingMixin):
                 if art:
                     self.group_arts[iid] = art
                     self.group_art_rows.setdefault(art, []).append(iid)
-        self._show_strip(albums)
+        self._front_album(albums)
         items = self.groups.get_children()
         current = self.album if by_album else self.group
         if current in self.group_keys and items:
@@ -1464,6 +1418,7 @@ class App(RatingMixin):
             self.media_tools.grid_remove()
             self.media_content.grid_remove()
             self.photo_panel.grid_remove()
+            self.drop_page.grid_remove()
             shown = self.local_panel.winfo_ismapped()
             self.local_panel.grid()
             self.rows = {}
@@ -1485,6 +1440,12 @@ class App(RatingMixin):
             return
         self.local_panel.grid_remove()
         self._search_hint(tr("搜索 iPod"))
+        held = {"audiobooks": len(audiobook_tracks), "podcasts": len(podcast_tracks), "videos": len(video_tracks),
+                "photos": photo_count}.get(self.view)
+        if dev and held == 0:
+            self._show_drop_page(dev)
+            return
+        self.drop_page.grid_remove()
         if photo_view:
             self.media_tools.grid_remove()
             self.media_content.grid_remove()
@@ -1497,15 +1458,13 @@ class App(RatingMixin):
             self._buttons()
             return
         self.photo_panel.grid_remove()
-        self.media_tools.grid()
         self.media_content.grid()
         playlist = next((p for p in lists if p.playlist_id == self.view), None)
-        for bar in (self.list_bar, self.add_to_list):
-            bar.grid_remove()
+        # Above the list only a playlist's own buttons; what acts on a selection is in the bar below.
         if playlist and editable_playlist(playlist):
-            self.list_bar.grid()
-        elif snap:
-            self.add_to_list.grid()
+            self.media_tools.grid()
+        else:
+            self.media_tools.grid_remove()
         # One album at a time is listed in track order, with the track number in front.
         numbered = bool(snap) and not video_view and self.browse != "all"
         if audiobook_view:
@@ -1577,8 +1536,25 @@ class App(RatingMixin):
                                 next(k for k, v in DEVICE_SEGMENTS.items() if v == self.browse))
         else:
             self._show_segments(None)
-        self.album_rows = {}
-        if browsing and not video_view and self.browse != "all":
+        # 专辑 on the music page: the grid of covers, and an album opened from it over its songs.
+        grid_page = browsing and self.view == "library" and self.browse == "album"
+        if browsing and not grid_page:  # another page or way of looking: the grid again next time
+            self.album_open = False
+        self.album_head.grid_remove()
+        covers = grid_page and not self.album_open
+        if covers:
+            self.group_pane.grid_remove()
+            self.media_right.grid_remove()
+            self.ipod_grid.grid()
+            self.ipod_grid.show(self._ipod_albums(data), reset=self.ipod_grid.albums == [] or
+                                getattr(self, "_grid_signature", None) != (query, id(snap)))
+            self._grid_signature = (query, id(snap))
+            data = []
+        else:
+            self.ipod_grid.grid_remove()
+            self.ipod_grid.clear_picks()
+            self.media_right.grid()
+        if browsing and not video_view and self.browse != "all" and not covers:
             listed = bool(data)
             data = self._show_groups(data, (self.view, self.browse, query, id(snap)))
             if podcast_view:
@@ -1591,25 +1567,21 @@ class App(RatingMixin):
                 data = [(row[0], ((f"{place(row)[0]}-{row[0].track_number}" if len(discs) > 1 else row[0].track_number)
                                   if row[0].track_number else "", *row[1][:2], *row[1][3:]), row[2])
                         for row in sorted(data, key=place)]
-            if listed:
-                self.group_pane.grid()
-                self.flow.grid()
-            else:
-                # Nothing to list: only the hint in the table shows, not an empty album list and an empty strip.
+            if grid_page:  # the album opened from the grid: its name above its songs, no list beside them
                 self.group_pane.grid_remove()
-                self.flow.grid_remove()
+                self._show_album_head(data)
+            elif listed:
+                self.group_pane.grid()
+            else:
+                # Nothing to list: only the hint in the table shows, not an empty album list.
+                self.group_pane.grid_remove()
         elif browsing and data:
-            # Every song/video stays listed. The strip follows the selected item and jumps to it when clicked.
-            self.group = None
+            self.group = None  # every song/video is listed
             self.group_pane.grid_remove()
-            for index, row in enumerate(data):
-                self.album_rows.setdefault((row[0].show or row[0].album).strip() if video_view else row[0].album.strip(), str(index))
-            self._show_strip(self._albums(data))
-            self.flow.grid()
+            self._front_album(self._albums(data))
         else:
             # The chosen artist and album are kept, so that they are still in front once a reload has finished.
             self.group_pane.grid_remove()
-            self.flow.grid_remove()
         unit = (tr("条", n=count) if audiobook_view else tr("期", n=count) if podcast_view
                 else tr("部", n=count) if video_view else tr("首", n=count))
         counted = f"{len(data):,} / {count:,} {unit}" if len(data) != count else f"{count:,} {unit}"
@@ -1638,8 +1610,106 @@ class App(RatingMixin):
             self.empty.place(relx=0.5, rely=0.48, anchor="center")
         self._buttons()
 
+    def _show_drop_page(self, dev):
+        """An empty audiobooks, podcasts, videos or photos page: the whole of it takes files."""
+        for part in (self.media_tools, self.media_content, self.photo_panel):
+            part.grid_remove()
+        self.drop_page.grid()
+        self._show_segments(None)
+        self.rows = {}
+        view = self.view
+        self.heading.configure(text=tr(DEVICE_TITLES[view]))
+        self.counter.configure(text=tr("{photo_count} 张", photo_count=0) if view == "photos" else
+                               "0 " + {"audiobooks": tr("条", n=0), "podcasts": tr("期", n=0), "videos": tr("部", n=0)}[view])
+        writable = bool(dev.writable and not self.busy)
+        choose = (tr("选择文件…"), self.pick_photos if view == "photos" else self.pick_page_files,
+                  view != "podcasts", writable)
+        sheet = tr("传之前同样会打开「传到 iPod」确认表。")
+        if view == "podcasts":
+            self.drop_page.show(view, tr("这台 iPod 上还没有播客"),
+                                tr("把单集文件拖到这里，或者订阅一个节目。") + sheet,
+                                tr("MP3 · M4A · M4B · 视频播客 MP4 / M4V"),
+                                (choose, (tr("订阅播客（RSS）…"), self.open_podcast_rss, True,
+                                          writable and getattr(dev, "supports_podcasts", True))))
+        elif view == "audiobooks":
+            self.drop_page.show(view, tr("这台 iPod 上还没有有声书"),
+                                tr("把有声书文件拖到这里，或者点「选择文件…」。") + sheet,
+                                tr("M4B · M4A · MP3 · 也可以把一本书的整个文件夹拖进来"), (choose,))
+        elif view == "videos":
+            self.drop_page.show(view, tr("这台 iPod 上还没有视频"),
+                                tr("把视频文件拖到这里，或者点「选择文件…」。iPod 放不了的格式会先转换。") + sheet,
+                                tr("MP4 · M4V · MOV · MKV · AVI 等"), (choose,))
+        else:
+            self.drop_page.show(view, tr("这台 iPod 上还没有照片"),
+                                tr("把图片或整个图片文件夹拖到这里，或者点「选择文件…」。"),
+                                tr("JPG · PNG · WEBP · BMP"), (choose,))
+        if not dev.writable:
+            self.drop_page.body.configure(text=tr("这台 iPod 现在只读，不能添加。"))
+        self._buttons()
+
+    def pick_page_files(self):
+        """选择文件… on the audiobooks, podcasts or videos page: files of that kind, through the sheet."""
+        if self.busy or _disabled(self.window) or not self.device or not self.device.writable:
+            return
+        videos = self.view == "videos"
+        title = (tr("选择视频文件") if videos else tr("选择有声书文件") if self.view == "audiobooks"
+                 else tr("选择播客单集文件"))
+        types = VIDEO_TYPES if videos else ALL_MEDIA_TYPES if self.view == "podcasts" else AUDIO_TYPES
+        paths = filedialog.askopenfilenames(parent=self.window, title=title, filetypes=tr_types(types))
+        if paths:
+            self.send_paths(paths)
+
     def selected(self):
+        """The iPod tracks chosen on the page: the songs of the albums picked in the grid, or the rows selected."""
+        if self.ipod_grid.winfo_manager():
+            return [t for album in self.ipod_grid.picked_albums() for t in album.tracks]
         return [self.rows[i][0] for i in self.tree.selection() if i in self.rows]
+
+    # --- the iPod's albums as a grid of covers --------------------------------------------------------
+
+    def _ipod_albums(self, rows):
+        """The albums of the music listed, as the grid draws them: name, artist, songs and cover."""
+        albums = []
+        for name, members in self._albums(rows).items():
+            tracks = tuple(row[0] for row in members)
+            artists = {(t.album_artist or t.artist).strip() for t in tracks}
+            artist = (artists.pop() or tr("未知艺人")) if len(artists) == 1 else tr("多位艺人")
+            albums.append(IpodAlbum(name, name, artist, tracks, self._art(tracks)))
+        return albums
+
+    def _grid_cover(self, album, side):
+        """album's cover for the grid, on a worker thread: the large one read from the iPod, else the small one."""
+        art = album.art
+        if not art:
+            return None
+        dev, reads, stamp = self.device, self.cover_reads, self.cover_stamp
+        if dev and art in reads:
+            with self.cover_lock:
+                if not self.busy and stamp == self.cover_stamp:
+                    try:
+                        return load_cover(dev.root, reads[art])
+                    except Exception:
+                        pass
+        return self.covers.get(art)
+
+    def open_ipod_album(self, album):
+        self.album, self.album_open = album.key, True
+        self.ipod_grid.clear_picks()
+        self.render(keep_view=True)
+
+    def close_ipod_album(self):
+        self.album_open = False
+        self.render(keep_view=True)
+
+    def _show_album_head(self, rows):
+        tracks = [row[0] for row in rows]
+        seconds = sum(t.length_ms for t in tracks) // 1000
+        clock = f"{seconds // 3600}:{seconds // 60 % 60:02}:{seconds % 60:02}" if seconds >= 3600 else \
+            f"{seconds // 60}:{seconds % 60:02}"
+        self.album_title.configure(text=self.album or tr("未知专辑"))
+        self.album_detail.configure(text=" · ".join(x for x in (
+            self._album_detail(tracks).rsplit(" · ", 1)[0] if tracks else "", tr("{n} 首", n=len(tracks)), clock) if x))
+        self.album_head.grid()
 
     def select_all(self, _):
         self.tree.selection_set(self.tree.get_children())
@@ -1865,9 +1935,9 @@ class App(RatingMixin):
     # --- the bar of actions on a selection --------------------------------------------------------------
 
     def _show_selection(self):
-        """Show the bar while songs or albums on the library's pages are selected."""
+        """Show the bar while songs or albums on the library's pages, or on the iPod's, are selected."""
         if self.view != "local":
-            self.selection_bar.hide()
+            self._show_ipod_selection()
             return
         albums, paths = self.local_panel.selection()
         if not paths:
@@ -1890,9 +1960,67 @@ class App(RatingMixin):
             (tr("试听"), self.local_panel.play_selected, False, not self.busy),
         ))
 
+    def _show_ipod_selection(self):
+        """The iPod's own actions on what is picked on its pages: playlists, copying back, details, deleting."""
+        dev = self.device
+        items = self.selected() if dev and self.view != "photos" else []
+        if not items:
+            self.selection_bar.hide()
+            return
+        albums = len(self.ipod_grid.picked_albums()) if self.ipod_grid.winfo_manager() else 0
+        if albums:
+            title = tr("已选 {n} 张专辑（{m} 首）", n=albums, m=f"{len(items):,}")
+        elif self.view in ("audiobooks", "podcasts", "videos"):
+            title = tr("已选 {n} 项", n=f"{len(items):,}")
+        else:
+            title = tr("已选 {n} 首", n=f"{len(items):,}")
+        writable = bool(dev.writable and not self.busy)
+        detail = "" if dev.writable else tr("这台 iPod 现在只读")
+        lists = tr("加入 iPod 歌单 ▾")
+        edit = tr("改信息 / 封面 ▾")
+        self.selection_bar.show(title, detail, (
+            (lists, self.playlist_menu, False, writable),
+            (tr("拷回电脑"), self.export, False, not self.busy),
+            (edit, lambda: self.edit_menu(self.selection_bar.buttons[edit]), False, writable),
+            (tr("从 iPod 删除"), self.delete_music, "danger", writable and all(map(is_managed_media, items))),
+        ))
+
+    def edit_menu(self, under=None):
+        """改信息 / 封面 on the bar: the details and the cover of what is picked."""
+        selected = self.selected()
+        writable = bool(self.device and self.device.writable and not self.busy)
+        if not selected or not writable:
+            return
+        menu = tk.Menu(self.window, tearoff=False)
+        single = (tr("编辑视频信息") if self.view == "videos" else tr("编辑有声书信息") if self.view == "audiobooks"
+                  else tr("编辑播客信息") if self.view == "podcasts" else tr("编辑歌曲信息"))
+        menu.add_command(label=tr("批量修改艺人") if len(selected) > 1 else single, command=self.edit_tags)
+        if all(map(is_music, selected)):
+            menu.add_command(label=tr("设置专辑艺术家…"), command=self.set_album_artist)
+        can_cover = bool(self.device.supports_covers and self._cover_targets())
+        menu.add_separator()
+        menu.add_command(label=tr("从本地图片更换封面…"), command=self.replace_device_cover_from_file,
+                         state="normal" if can_cover else "disabled")
+        menu.add_command(label=tr("在线抓取封面与信息…"), command=self.search_device_cover,
+                         state="normal" if can_cover else "disabled")
+        menu.add_command(label=tr("删除设备封面"), command=self.remove_device_cover,
+                         state="normal" if can_cover and any(t.artwork_id for t in self._cover_targets()) else "disabled")
+        self._popup_under(menu, under)
+
+    def _popup_under(self, menu, widget):
+        """Open menu under widget, or at the pointer without one."""
+        if widget is not None and widget.winfo_ismapped():
+            menu.tk_popup(widget.winfo_rootx(), widget.winfo_rooty() + widget.winfo_height())
+        else:
+            menu.tk_popup(*self.window.winfo_pointerxy())
+
     def _clear_selection(self):
         if self.view == "local":
             self.local_panel.clear_selection()
+        else:
+            self.ipod_grid.clear_picks()
+            if self.tree.selection():
+                self.tree.selection_set(())
         self.selection_bar.hide()
 
     def pick_folder(self):
@@ -2850,7 +2978,7 @@ class App(RatingMixin):
         if menu.index("end") is not None:
             menu.add_separator()
         menu.add_command(label=tr("新建歌单"), command=self.change_playlist)
-        menu.tk_popup(self.add_to_list.winfo_rootx(), self.add_to_list.winfo_rooty() + self.add_to_list.winfo_height())
+        self._popup_under(menu, self.selection_bar.buttons.get(tr("加入 iPod 歌单 ▾")))
 
     def delete_key(self, _):
         if self.view in ("library", "audiobooks", "podcasts", "videos"):
@@ -3165,7 +3293,7 @@ class App(RatingMixin):
                          command=self.delete_music,
                          state="normal" if writable and selected and all(is_managed_media(t) for t in selected) else "disabled")
         if x is None:
-            x, y = self.actions.winfo_rootx(), self.actions.winfo_rooty() + self.actions.winfo_height()
+            x, y = self.window.winfo_pointerxy()
         menu.tk_popup(x, y)
 
     def _show_storage(self, dev, usage):
@@ -3207,6 +3335,9 @@ class App(RatingMixin):
                         and any(not is_video(t) for t in dev.library.snapshot.tracks) else "disabled")
         idle = "disabled" if self.busy else "normal"
         # Adding from this computer: each goes to the iPod through the 传到 iPod sheet.
+        if self.view in ("audiobooks", "podcasts", "videos"):  # this page's kind; its empty page has the button
+            menu.add_command(label=tr("选择文件…"), command=self.pick_page_files,
+                             state="normal" if writable else "disabled")
         menu.add_command(label=tr("添加文件…"), accelerator=f"{'⌘' if system.MAC else 'Ctrl+'}O", command=self.pick_files,
                          state="normal" if writable else "disabled")
         menu.add_command(label=tr("添加文件夹…"), command=self.pick_folder, state="normal" if writable else "disabled")

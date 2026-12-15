@@ -4,17 +4,12 @@ The panel sits in the main window in place of the iPod song list. It only reads 
 a playlist to the iPod goes through the main window's import preview, as any other transfer does.
 """
 
-import colorsys
-import hashlib
 from queue import Empty, Queue
-import sys
 from threading import Event, Thread
 import tkinter as tk
 from tkinter import filedialog, messagebox, simpledialog, ttk
 
-from PIL import Image, ImageChops, ImageDraw, ImageFont, ImageTk
-
-from cover_dialog import _bind_mousewheel
+from album_grid import AlbumGrid
 import diagnostics
 from i18n import tr, tr_types
 import ipod_status
@@ -24,74 +19,12 @@ import system
 import theme
 
 MODES = (("albums", "专辑"), ("artists", "艺人"), ("songs", "歌曲"), ("playlists", "歌单"))
-CARD, COVER, GAP = 160, 140, 22
 
 
 def _clock(seconds):
     seconds = int(round(seconds or 0))
     return f"{seconds // 60}:{seconds % 60:02d}" if seconds < 3600 else \
         f"{seconds // 3600}:{seconds // 60 % 60:02d}:{seconds % 60:02d}"
-
-
-def _rounded(image, radius, background):
-    """image with rounded corners on an opaque background (Tk draws canvas images without blending edges)."""
-    fine = 3
-    w, h = image.size
-    mask = Image.new("L", (w * fine, h * fine), 0)
-    ImageDraw.Draw(mask).rounded_rectangle((0, 0, w * fine - 1, h * fine - 1), radius=radius * fine, fill=255)
-    mask = mask.resize((w, h), Image.Resampling.LANCZOS)
-    out = Image.new("RGB", (w, h), background)
-    out.paste(image.convert("RGB"), mask=mask)
-    return out
-
-
-def _layered(image, radius, colour, amount):
-    """A rounded cover with a state layer of colour at amount over it, the corners left as they are."""
-    fine = 3
-    w, h = image.size
-    mask = Image.new("L", (w * fine, h * fine), 0)
-    ImageDraw.Draw(mask).rounded_rectangle((0, 0, w * fine - 1, h * fine - 1), radius=radius * fine,
-                                           fill=round(255 * amount))
-    mask = mask.resize((w, h), Image.Resampling.LANCZOS)
-    return Image.composite(Image.new("RGB", (w, h), colour), image, mask)
-
-
-def _placeholder(side, radius, title):
-    """A soft diagonal gradient picked from the album title, with its first character large and faint in the
-    corner, in place of a missing cover (as Fushi's shelf does for books without one)."""
-    seed = int(hashlib.md5(title.encode("utf-8")).hexdigest()[:6], 16)
-    hue = (seed % 360) / 360
-    dark = theme.CURRENT == "dark"
-    top = colorsys.hls_to_rgb(hue, 0.42 if dark else 0.62, 0.38)
-    bottom = colorsys.hls_to_rgb((hue + 0.08) % 1, 0.30 if dark else 0.48, 0.42)
-    ramp = ImageChops.add(Image.linear_gradient("L"), Image.linear_gradient("L").rotate(90), scale=2).resize((side, side))
-    base = Image.composite(Image.new("RGB", (side, side), tuple(round(v * 255) for v in bottom)),
-                           Image.new("RGB", (side, side), tuple(round(v * 255) for v in top)), ramp)
-    letter = title.strip()[:1] or "♪"
-    font = None
-    for candidate in _font_files():
-        try:
-            font = ImageFont.truetype(candidate, round(side * 0.55))
-            break
-        except OSError:
-            continue
-    if font is not None:
-        layer = Image.new("RGBA", (side, side))
-        pen = ImageDraw.Draw(layer)
-        box = pen.textbbox((0, 0), letter, font=font)
-        pen.text((side - (box[2] - box[0]) - box[0] + round(side * 0.06), side - (box[3] - box[1]) - box[1] + round(side * 0.08)),
-                 letter, fill=(255, 255, 255, 60), font=font)
-        base = Image.alpha_composite(base.convert("RGBA"), layer).convert("RGB")
-    return _rounded(base, radius, theme.SURFACE)
-
-
-def _font_files():
-    if sys.platform == "darwin":
-        return ("/System/Library/Fonts/PingFang.ttc", "/System/Library/Fonts/Hiragino Sans GB.ttc",
-                "/System/Library/Fonts/STHeiti Medium.ttc", "/System/Library/Fonts/Supplemental/Arial Unicode.ttf")
-    if sys.platform == "win32":
-        return ("C:/Windows/Fonts/msyhbd.ttc", "C:/Windows/Fonts/msyh.ttc", "C:/Windows/Fonts/segoeui.ttf")
-    return ("NotoSansCJK-Bold.ttc", "DejaVuSans-Bold.ttf")
 
 
 class LocalLibraryPanel(tk.Frame):
@@ -105,11 +38,8 @@ class LocalLibraryPanel(tk.Frame):
         self.store = store
         self.on_send, self.on_status, self.on_changed = on_send, on_status, on_changed
         self.on_selection, self.on_play = on_selection, on_play
-        self.picked = []           # keys of the albums selected in the grid, in the order they were picked
-        self.ring = None           # the PhotoImage of the ring drawn round a selected album
         self.on_ipod = None        # ipod_status.OnIpod of the connected iPod, or None without one
         self.live = {}             # path_key -> state of the songs in the running or just finished send
-        self.badges = {}           # badge text -> the PhotoImage of its pill
         self.library = local_library.LocalLibrary.load(store) if store else local_library.LocalLibrary()
         self.mode = "albums"
         self.query = ""
@@ -118,13 +48,6 @@ class LocalLibraryPanel(tk.Frame):
         self.playlist_uid = None
         self.rows = {}             # table item -> (path, position in playlist or None)
         self.row_tracks = {}       # table item -> its LocalTrack
-        self.covers = {}           # album key -> PhotoImage
-        self.cover_art = {}        # album key -> the rounded PIL image behind it, for its hover layer
-        self.hovered = None        # (grid index, PhotoImage with the hover layer) of the card under the pointer
-        self.cover_queue = Queue()
-        self.cover_wanted = set()
-        self.cover_gen = 0
-        self.cards = []
         self.scanning = None       # Event to cancel a running scan
         self.messages = Queue()
         self.timer = None
@@ -145,17 +68,12 @@ class LocalLibraryPanel(tk.Frame):
         self.body.rowconfigure(0, weight=1)
 
         # Album grid.
-        self.grid_box = tk.Frame(self.body, bg=theme.SURFACE)
-        self.grid_box.columnconfigure(0, weight=1)
-        self.grid_box.rowconfigure(0, weight=1)
-        self.canvas = tk.Canvas(self.grid_box, bg=theme.SURFACE, highlightthickness=0, bd=0)
-        self.canvas.grid(row=0, column=0, sticky="nsew")
-        grid_scroll = ttk.Scrollbar(self.grid_box, orient="vertical", command=self.canvas.yview)
-        grid_scroll.grid(row=0, column=1, sticky="ns")
-        self.canvas.configure(yscrollcommand=lambda a, b: (grid_scroll.set(a, b), self._want_visible_covers()))
-        self.canvas.bind("<Configure>", lambda _: self._draw_grid())
-        _bind_mousewheel(self.canvas, self.canvas)
-        self.canvas.bind("<ButtonRelease-1>", self._grid_click, add="+")
+        self.grid_box = AlbumGrid(self.body, px, read_cover=lambda album, side: local_library.album_cover(
+                                      album.cover_source, side) if album.cover_source else None,
+                                  on_open=self.open_album, on_pick=self._selection_changed,
+                                  on_context=self._album_context, badge=self._badge,
+                                  empty=lambda: tr("没有找到专辑。") if self.query else tr("文件夹里还没有扫描到音乐。"),
+                                  on_cover=self._cover_came)
 
         # Detail header (album, artist or playlist) over a song table, with an optional list on the left.
         self.list_box = tk.Frame(self.body, bg=theme.SURFACE)
@@ -257,10 +175,9 @@ class LocalLibraryPanel(tk.Frame):
         if event.widget is self:
             if self.scanning is not None:
                 self.scanning.set()
-            self.cover_gen += 1
             if self.timer is not None:
                 try:
-                    self.after_cancel(self.timer)
+                    self.winfo_toplevel().after_cancel(self.timer)
                 except tk.TclError:
                     pass
 
@@ -333,7 +250,7 @@ class LocalLibraryPanel(tk.Frame):
             return
         if self.mode == "albums":  # inside an album too: the page title stays 专辑; its songs are in the detail
             self.grid_box.grid(row=0, column=0, sticky="nsew")
-            self._draw_grid(reset=True)
+            self.grid_box.show(self.library.albums(self.query), reset=True)
         else:
             self.list_box.grid(row=0, column=0, sticky="nsew")
             self._fill_detail()
@@ -349,17 +266,14 @@ class LocalLibraryPanel(tk.Frame):
     def selection(self):
         """(albums, paths): the albums picked in the grid (0 when songs are selected in a table) and the songs."""
         if self.grid_box.winfo_ismapped() and self.album is None:
-            albums = {a.key: a for a in self.library.albums(self.query)}
-            chosen = [albums[k] for k in self.picked if k in albums]
+            chosen = self.grid_box.picked_albums()
             return len(chosen), [t.path for a in chosen for t in a.tracks]
         if self.list_box.winfo_ismapped():
             return 0, self._selected_paths(all_if_none=False)
         return 0, []
 
     def clear_selection(self):
-        if self.picked:
-            self.picked = []
-            self._draw_rings()
+        self.grid_box.clear_picks()
         if self.tree.selection():
             self.tree.selection_set(())
         self._selection_changed()
@@ -371,46 +285,6 @@ class LocalLibraryPanel(tk.Frame):
     def _select_all(self, _=None):
         self.tree.selection_set(self.tree.get_children())
         return "break"
-
-    def _pick_album(self, event, album):
-        """A click picks an album (⌘ / Ctrl-click adds or takes it away); a double click opens it."""
-        toggle = event.state & (0x0008 if system.MAC else 0x0004)
-        if toggle:
-            if album.key in self.picked:
-                self.picked.remove(album.key)
-            else:
-                self.picked.append(album.key)
-        else:
-            self.picked = [album.key]
-        self._draw_rings()
-        self._selection_changed()
-        return "break"
-
-    def _grid_click(self, event):
-        """A click between the cards clears the albums picked."""
-        if self.canvas.find_withtag("current") and any(t.startswith("card") for t in
-                                                         self.canvas.gettags("current")):
-            return
-        if self.picked:
-            self.picked = []
-            self._draw_rings()
-            self._selection_changed()
-
-    def _draw_rings(self):
-        canvas, px = self.canvas, self.px
-        canvas.delete("ring")
-        if not self.picked:
-            return
-        side = px(COVER) + px(8)
-        if self.ring is None or self.ring.width() != side:
-            image = Image.new("RGBA", (side * 4, side * 4), (0, 0, 0, 0))
-            ImageDraw.Draw(image).rounded_rectangle((2, 2, side * 4 - 3, side * 4 - 3), radius=px(17) * 4,
-                                                    outline=theme.BLUE, width=px(3) * 4)
-            self.ring = ImageTk.PhotoImage(image.resize((side, side), Image.Resampling.LANCZOS), master=self)
-        for index, (album, _) in enumerate(self.cards):
-            if album.key in self.picked:
-                x, y = canvas.coords(f"img{index}")[:2]
-                canvas.create_image(x - px(4), y - px(4), anchor="nw", image=self.ring, tags=("ring",))
 
     # --- where the songs stand with the iPod -------------------------------------------------------------
 
@@ -467,7 +341,7 @@ class LocalLibraryPanel(tk.Frame):
                 self.tree.set(item, "ipod", self._ipod_text(track))
         theme.stripe(self.tree)
         self._mark_failed()
-        self._draw_badges()
+        self.grid_box.draw_badges()
 
     def _mark_failed(self):
         if not self.live:
@@ -476,178 +350,20 @@ class LocalLibraryPanel(tk.Frame):
             if self.live.get(ipod_status.path_key(track.path)) == ipod_status.FAILED and self.tree.exists(item):
                 self.tree.item(item, tags=("failed",))
 
-    def _badge_image(self, text):
-        """The pill a badge is drawn on: white with a soft edge, sized for text."""
-        px = self.px
-        font = (theme.FONT, 9, "bold")
-        width = theme.measurer(self.canvas, font)(text) + px(18)
-        height = px(22)
-        key = (text, width, theme.CURRENT)
-        if key not in self.badges:
-            fine = 4
-            image = Image.new("RGBA", (width * fine, height * fine), (0, 0, 0, 0))
-            ImageDraw.Draw(image).rounded_rectangle((0, 0, width * fine - 1, height * fine - 1),
-                                                    radius=height * fine // 2, fill=theme.CARD,
-                                                    outline=theme.LINE, width=fine)
-            self.badges[key] = ImageTk.PhotoImage(image.resize((width, height), Image.Resampling.LANCZOS),
-                                                  master=self)
-        return self.badges[key]
-
-    def _draw_badges(self):
+    def _badge(self, album):
         """✓ 在 iPod on the cover of an album that is all on the iPod, ✓ n/total on one partly there."""
-        canvas, px = self.canvas, self.px
-        canvas.delete("badge")
-        if self.on_ipod is None or not self.cards:
-            return
-        cover = px(COVER)
-        for index, (album, _) in enumerate(self.cards):
-            text = ipod_status.badge(album.tracks, self.on_ipod, self.live)
-            if text is None or not canvas.find_withtag(f"img{index}"):
-                continue
-            x, y = canvas.coords(f"img{index}")[:2]
-            right, bottom = x + cover - px(8), y + cover - px(8)
-            image = self._badge_image(text)
-            tags = ("badge", f"card{index}")
-            canvas.create_image(right, bottom, anchor="se", image=image, tags=tags)
-            canvas.create_text(right - image.width() // 2, bottom - image.height() // 2, text=text,
-                               fill=theme.OK_TEXT, font=(theme.FONT, 9, "bold"), tags=tags)
-        canvas.tag_raise("ring")
+        if self.on_ipod is None:
+            return None
+        return ipod_status.badge(album.tracks, self.on_ipod, self.live)
 
-    # --- album grid -----------------------------------------------------------------------------------
+    def _cover_came(self, key):
+        if self.album is not None and self.album.key == key and self.list_box.winfo_ismapped():
+            self.head_cover.configure(image=self.grid_box.cover(self.album))
 
-    def _draw_grid(self, reset=False):
-        if not self.grid_box.winfo_ismapped() and not reset:
-            return
-        px = self.px
-        canvas = self.canvas
-        canvas.delete("all")
-        self.cover_gen += 1
-        self.cover_wanted.clear()
-        albums = self.library.albums(self.query)
-        inset = px(5)  # room for the ring round a picked album in the first column and row
-        width = max(canvas.winfo_width() - 2 * inset, px(CARD))
-        card, gap = px(COVER), px(GAP)
-        columns = max(1, (width + gap) // (card + gap))
-        # The columns span the whole width: the room left over goes into the gaps between them.
-        step = (width - card) / (columns - 1) if columns > 1 else card + gap
-        self.cards = []
-        if not albums:
-            canvas.create_text(width // 2, px(120), text=tr("没有找到专辑。") if self.query else tr("文件夹里还没有扫描到音乐。"),
-                               fill=theme.MUTED, font=(theme.FONT, 11))
-            canvas.configure(scrollregion=(0, 0, width, px(200)))
-            return
-        title_font, detail_font = (theme.DISPLAY, 11, "bold"), (theme.FONT, 9)
-        measure = theme.measurer(canvas, title_font)
-        measure_detail = theme.measurer(canvas, detail_font)
-        cover = px(COVER)
-        row_height = cover + px(62)
-        for index, album in enumerate(albums):
-            r, c = divmod(index, columns)
-            x, y = inset + round(c * step), inset + r * row_height
-            tag = f"card{index}"
-            image = self.covers.get(album.key)
-            canvas.create_image(x, y, anchor="nw", image=image or self._blank(album.title), tags=(tag, f"img{index}"))
-            canvas.create_text(x, y + cover + px(10), anchor="nw", fill=theme.NAVY, font=title_font,
-                               text=theme.ellipsize(album.title, measure, cover), tags=(tag,))
-            canvas.create_text(x, y + cover + px(30), anchor="nw", fill=theme.MUTED, font=detail_font, tags=(tag,),
-                               text=theme.ellipsize(tr("{artist} · {n} 首", artist=album.artist, n=len(album.tracks)),
-                                                    measure_detail, cover))
-            canvas.tag_bind(tag, "<ButtonPress-1>", lambda _, i=index, a=album: self._hover(i, a, theme.PRESS_LAYER))
-            canvas.tag_bind(tag, "<ButtonRelease-1>", lambda e, a=album: self._pick_album(e, a))
-            canvas.tag_bind(tag, "<Double-1>", lambda _, a=album: self.open_album(a))
-            canvas.tag_bind(tag, "<Button-2>" if system.MAC else "<Button-3>",
-                            lambda e, a=album: self._album_context(e, a))
-            canvas.tag_bind(tag, "<Enter>", lambda _, i=index, a=album: self._hover(i, a, theme.HOVER_LAYER))
-            canvas.tag_bind(tag, "<Leave>", lambda _, i=index, a=album: self._hover(i, a, 0))
-            self.cards.append((album, y))
-        rows = (len(albums) + columns - 1) // columns
-        canvas.configure(scrollregion=(0, 0, width + 2 * inset, rows * row_height + px(10)))
-        shown = {a.key for a in albums}
-        self.picked = [k for k in self.picked if k in shown]
-        self._draw_badges()
-        self._draw_rings()
-        if reset:
-            canvas.yview_moveto(0)
-        self._want_visible_covers()
-
-    def _blank(self, title):
-        key = ("blank", title, theme.CURRENT)
-        if key not in self.covers:
-            self.cover_art[key] = _placeholder(self.px(COVER), self.px(14), title)
-            self.covers[key] = ImageTk.PhotoImage(self.cover_art[key], master=self)
-        return self.covers[key]
-
-    def _hover(self, index, album, amount):
-        """Lay the state layer over a card's cover (amount 0 takes it off): cards answer the pointer like buttons."""
-        key = album.key if self.covers.get(album.key) is not None else ("blank", album.title, theme.CURRENT)
-        art = self.cover_art.get(key)
-        if art is None or not self.canvas.find_withtag(f"img{index}"):
-            return
-        if not amount:
-            self.hovered = None
-            self.canvas.itemconfigure(f"img{index}", image=self.covers[key])
-            return
-        picture = ImageTk.PhotoImage(_layered(art, self.px(14), theme.NAVY, amount), master=self)
-        self.hovered = (index, picture)  # kept alive while shown
-        self.canvas.itemconfigure(f"img{index}", image=picture)
-
-    def _want_visible_covers(self):
-        if not self.cards or not self.grid_box.winfo_ismapped():
-            return
-        top = self.canvas.canvasy(0)
-        bottom = top + self.canvas.winfo_height()
-        margin = self.px(COVER) * 2
-        self._load_covers([(i, album) for i, (album, y) in enumerate(self.cards)
-                           if y + self.px(COVER) >= top - margin and y <= bottom + margin])
-
-    def _load_covers(self, albums):
-        """Read the covers of (grid index, album) pairs in the background; index -1 for one not in the grid."""
-        wanted = [(i, a) for i, a in albums if a.key not in self.covers and a.key not in self.cover_wanted]
-        if not wanted:
-            return
-        for _, album in wanted:
-            self.cover_wanted.add(album.key)
-        generation, side, radius, background = self.cover_gen, self.px(COVER), self.px(14), theme.SURFACE
-        jobs = [(i, album.key, album.cover_source) for i, album in wanted]
-
-        def work():
-            for index, key, source in jobs:
-                if generation != self.cover_gen:
-                    return
-                image = local_library.album_cover(source, side) if source else None
-                self.cover_queue.put((generation, index, key, _rounded(image, radius, background) if image else None))
-
-        Thread(target=work, daemon=True).start()
-        self._poll()
-
-    def _poll(self):
-        if self.timer is not None:
-            return
-
-        def tick():
-            self.timer = None
-            changed = False
-            try:
-                while True:
-                    generation, index, key, image = self.cover_queue.get_nowait()
-                    if image is None:  # no artwork: remembered, so the placeholder stays and it is not read again
-                        self.covers[key] = None
-                        continue
-                    self.cover_art[key] = image
-                    self.covers[key] = ImageTk.PhotoImage(image, master=self)
-                    if generation == self.cover_gen and index >= 0:
-                        self.canvas.itemconfigure(f"img{index}", image=self.covers[key])
-                    if self.album is not None and self.album.key == key:
-                        changed = True
-            except Empty:
-                pass
-            if changed:
-                self._fill_detail()
-            if self.cover_wanted - set(self.covers) or self.scanning is not None or not self.messages.empty():
-                self._drain_messages()
-                self.timer = self.after(60, tick)
-
-        self.timer = self.after(60, tick)
+    # The tests and the window look at the grid's picks and cards through the panel.
+    picked = property(lambda self: self.grid_box.picked, lambda self, keys: self.grid_box.pick(keys))
+    cards = property(lambda self: self.grid_box.cards)
+    canvas = property(lambda self: self.grid_box.canvas)
 
     # --- detail views ---------------------------------------------------------------------------------
 
@@ -708,10 +424,7 @@ class LocalLibraryPanel(tk.Frame):
             seconds = sum(t.duration for t in songs)
             self.head_detail.configure(text=" · ".join(
                 x for x in (self.album.artist, self.album.year, tr("{n} 首", n=len(songs)), _clock(seconds)) if x))
-            cover = self.covers.get(self.album.key)
-            self.head_cover.configure(image=cover or self._blank(self.album.title))
-            if cover is None:
-                self._load_covers([(-1, self.album)])
+            self.head_cover.configure(image=self.grid_box.cover(self.album))
             self.head_cover.grid()
             self.back_button.pack(side="left")
         elif self.mode == "artists":
@@ -849,10 +562,6 @@ class LocalLibraryPanel(tk.Frame):
         return "break"
 
     def _album_context(self, event, album):
-        if album.key not in self.picked:
-            self.picked = [album.key]
-            self._draw_rings()
-            self._selection_changed()
         paths = self.selection()[1]
         menu = tk.Menu(self, tearoff=False)
         menu.add_command(label=tr("传到 iPod…"), command=lambda: self.on_send(None, paths),
@@ -1015,6 +724,20 @@ class LocalLibraryPanel(tk.Frame):
         Thread(target=work, daemon=True).start()
         self._buttons()
         self._poll()
+
+    def _poll(self):
+        """Follow a running scan: its progress in the status bar, the page refreshed when it is done."""
+        if self.timer is not None:
+            return
+
+        def tick():
+            self.timer = None
+            self._drain_messages()
+            if self.scanning is not None or not self.messages.empty():
+                self.timer = self.winfo_toplevel().after(60, tick)
+
+        # Held by the window, which cancels it if it closes first.
+        self.timer = self.winfo_toplevel().after(60, tick)
 
     def _drain_messages(self):
         try:

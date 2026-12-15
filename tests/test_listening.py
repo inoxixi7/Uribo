@@ -102,7 +102,8 @@ class ListeningTests(unittest.TestCase):
             ui.render()
             self.assertEqual(rows(), [])
             ui.search.set("")
-            ui.set_browse("album")
+            ui.set_browse("album")  # the grid of covers; an album opened from it is listed with its numbers
+            ui.open_ipod_album(ui.ipod_grid.albums[0])
             self.assertEqual([ui.tree.heading(c, "text") for c in ui.tree["columns"]], ["#", "歌名", "艺人", "评级", "播放", "时长"])
             self.assertIn(("★★★★★", "3"), rows())
 
