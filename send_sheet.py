@@ -112,10 +112,8 @@ class SendSheet(tk.Toplevel):
 
         self.duplicate = tk.StringVar(self, duplicate if duplicate in DUPLICATE_CHOICES else "skip")
         if plan.duplicates:
-            box = tk.LabelFrame(body, text=" " + tr("其中 {n} 首已经在 iPod 上", n=f"{plan.duplicates:,}") + " ",
-                                bg=theme.CARD, fg=theme.NAVY, font=(theme.FONT, 10, "bold"), bd=1, relief="solid",
-                                highlightthickness=0, padx=px(14), pady=px(8), labelanchor="nw")
-            box.configure(highlightbackground=theme.LINE)
+            box = ttk.Labelframe(body, text=" " + tr("其中 {n} 首已经在 iPod 上", n=f"{plan.duplicates:,}") + " ",
+                                 style="Card.TLabelframe", padding=px(14, 8), labelanchor="nw")
             box.grid(row=row, columnspan=2, sticky="ew", pady=px(18, 0))
             for key, label in DUPLICATE_CHOICES.items():
                 ttk.Radiobutton(box, text=tr(label), value=key, variable=self.duplicate,

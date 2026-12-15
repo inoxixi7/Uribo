@@ -569,6 +569,10 @@ def apply(root, px):
                   background=[("active", SURFACE)])
         style.configure("Card." + check, background=CARD, focuscolor=CARD)
         style.map("Card." + check, background=[("active", CARD)])
+    # A light outlined group on a card, its heading set into the line (the sheet's 其中 N 首已经在 iPod 上).
+    style.configure("Card.TLabelframe", background=CARD, bordercolor=LINE, lightcolor=CARD, darkcolor=CARD,
+                    relief="solid", borderwidth=1)
+    style.configure("Card.TLabelframe.Label", background=CARD, foreground=NAVY, font=(FONT, 10, "bold"))
     _flat_scales(root, style, px)
     return style
 
