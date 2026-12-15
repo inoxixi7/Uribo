@@ -184,7 +184,7 @@ class SendSheet(tk.Toplevel):
         if fields:
             row += 1
 
-        review = tk.Frame(body, bg=theme.BAR, padx=px(16), pady=px(11))
+        review = ttk.Frame(body, style=theme.round_box(body, theme.BAR, theme.BAR, radius=10), padding=(px(16), px(11)))
         review.grid(row=row, columnspan=2, sticky="ew", pady=px(18, 0))
         tk.Label(review, text=tr("要逐首改歌名、封面或格式？"), bg=theme.BAR, fg=theme.MUTED,
                  font=(theme.FONT, 10)).pack(side="left")
@@ -257,8 +257,9 @@ class SendSheet(tk.Toplevel):
     def _block(self, body, row, fill, edge):
         """A tinted box under the summary that holds a warning."""
         px = self.px
-        box = tk.Frame(body, bg=fill, padx=px(16), pady=px(12), highlightthickness=1,
-                       highlightbackground=theme.mix(fill, edge, 0.35))  # a faint edge of the block's own color
+        # Round corners and a faint edge of the block's own colour.
+        style = theme.round_box(body, fill, theme.mix(fill, edge, 0.35), radius=10)
+        box = ttk.Frame(body, style=style, padding=(px(16), px(12)))
         box.grid(row=row, columnspan=2, sticky="ew", pady=px(16, 0))
         return box
 
@@ -313,11 +314,12 @@ class SendSheet(tk.Toplevel):
         """The room there is (blue) against what the batch needs (the red rest)."""
         bar = self.room_bar
         bar.delete("all")
-        width, height = max(bar.winfo_width(), self.px(400)), self.px(8)
+        width, height = bar.winfo_width() if bar.winfo_width() > 1 else self.px(400), self.px(8)
         need = self._size(self.format.get()) or 1
-        split = round(width * min(1.0, (self.plan.free or 0) / need))
-        bar.create_rectangle(0, 0, width, height, fill=theme.DANGER, width=0)
-        bar.create_rectangle(0, 0, split, height, fill=theme.BLUE, width=0)
+        middle, ends = height / 2, height / 2  # round ends: lines as thick as the bar, capped round
+        split = max(ends, min(width - ends, width * min(1.0, (self.plan.free or 0) / need)))
+        bar.create_line(ends, middle, width - ends, middle, fill=theme.DANGER, width=height, capstyle="round")
+        bar.create_line(ends, middle, split, middle, fill=theme.BLUE, width=height, capstyle="round")
 
     def _same_name_block(self, body, row, on_settings):
         """The iPod has a playlist of the name already: make it the library's, add the new songs, or another."""

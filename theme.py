@@ -369,15 +369,36 @@ def _button_look(kind, background):
     return fills, {"": label, "disabled": mix(off_fill, NAVY, 0.38)}
 
 
-def _button_art(px, corner, fill, edge, background):
+def _button_art(px, corner, fill, edge, background, radius=None):
     # A nine-slice picture: round corners of radius, and a plain middle that Tk stretches to the button's size.
-    radius = px(15) if corner == "pill" else px(6) if corner == "key" else px(8)
+    if radius is None:
+        radius = px(15) if corner == "pill" else px(6) if corner == "key" else px(8)
     border, middle, fine = radius + 1, 8, 4
     side = border * 2 + middle
     image = Image.new("RGB", (side * fine, side * fine), background)
     ImageDraw.Draw(image).rounded_rectangle((0, 0, side * fine - 1, side * fine - 1), radius=radius * fine,
                                             fill=fill, outline=edge, width=max(fine, px(1) * fine))
     return image.resize((side, side), Image.Resampling.LANCZOS), border
+
+
+def round_box(widget, fill, edge, radius=8):
+    """The name of a ttk.Frame style for a box of fill with a thin edge and round corners of radius, set on
+    widget's background: a nine-slice picture, made once for each set of colours. Labels inside it take fill as
+    their background, so nothing square shows through."""
+    root = widget._root()
+    px = root.px_for_theme
+    background = str(widget.cget("bg"))
+    key = "_".join(c.lstrip("#").lower() for c in (fill, edge, background)) + f"_{radius}"
+    name = f"r{key}.Round.TFrame"
+    pictures = root.__dict__.setdefault("box_pictures", {})
+    if name not in pictures:
+        image, border = _button_art(px, None, fill, edge, background, radius=px(radius))
+        pictures[name] = ImageTk.PhotoImage(image, master=root)
+        style = ttk.Style(root)
+        element = name.replace(".", "_") + ".border"
+        style.element_create(element, "image", pictures[name], border=border, sticky="nsew")
+        style.layout(name, [(element, {"sticky": "nsew"})])
+    return name
 
 
 def _button_variant(root, style, base, background):
