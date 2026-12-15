@@ -281,6 +281,15 @@ def scaler(widget):
 
 def title_bar(window):
     """Give a window sharp icons and a title bar that matches the theme. Older systems ignore the colour request."""
+    if sys.platform == "darwin":
+        # The title bar, and the menus and panels the window opens, follow the theme rather than the system.
+        try:
+            window.update_idletasks()  # Tk sets the appearance only on a window it has made
+            window.tk.call("::tk::unsupported::MacWindowStyle", "appearance", window,
+                           "darkaqua" if CURRENT == "dark" else "aqua")
+        except tk.TclError:
+            pass
+        return
     if sys.platform != "win32":
         return
     try:
@@ -697,6 +706,9 @@ def apply(root, px):
         root.bind_class("TButton", "<Map>", _fit_button, add="+")
         for name in ROUND_CLASSES:
             root.bind_class(name, "<Map>", _fit_round, add="+")
+        if sys.platform == "darwin":  # every dialog's title bar follows the theme, as the main window's does
+            root.bind_class("Toplevel", "<Map>", lambda e: title_bar(e.widget) if e.widget.winfo_class() == "Toplevel"
+                            else None, add="+")
     height = root.heading_underline.height()
     root.heading_underline.put(SURFACE, to=(0, 0, 512, height - 1))
     root.heading_underline.put(LINE, to=(0, height - 1, 512, height))

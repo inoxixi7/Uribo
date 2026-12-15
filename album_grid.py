@@ -21,6 +21,7 @@ import system
 import theme
 
 CARD, COVER, GAP = 160, 140, 22
+MIN_COLUMNS, SMALLEST = 3, 96  # a narrow window still shows three albums a row; covers never shrink below SMALLEST
 KEEP = 240  # covers and placeholders held as Tk images at most: Windows gives a process 10,000 GDI handles
 
 
@@ -94,6 +95,7 @@ class AlbumGrid(tk.Frame):
         on_cover(key): a cover came in (the page may show it large too)."""
         super().__init__(master, bg=theme.SURFACE)
         self.px = px
+        self.side = px(COVER)      # the side of a cover as drawn now: they grow and shrink to fill the width
         self.read_cover, self.on_open, self.on_pick = read_cover, on_open, on_pick
         self.on_context, self.badge, self.empty, self.on_cover = on_context, badge, empty, on_cover
         self.albums = []
@@ -173,10 +175,16 @@ class AlbumGrid(tk.Frame):
         albums = self.albums
         inset = px(5)  # room for the ring round a picked album in the first column and row
         width = max(canvas.winfo_width() - 2 * inset, px(CARD))
-        card, gap = px(COVER), px(GAP)
-        columns = max(1, (width + gap) // (card + gap))
-        # The columns span the whole width: the room left over goes into the gaps between them.
-        step = (width - card) / (columns - 1) if columns > 1 else card + gap
+        gap = px(GAP)
+        # As many columns as keep the covers nearest their own size, three at least; the covers then grow or
+        # shrink to fill the width, with the gaps between them kept, as the drawings have it.
+        columns = max(MIN_COLUMNS, round((width + gap) / (px(COVER) + gap)))
+        columns = max(1, min(columns, (width + gap) // (px(SMALLEST) + gap)))
+        side = (width - (columns - 1) * gap) // columns
+        side -= side % 4  # fewer sizes to read the covers again at while the window is dragged wider
+        if side != self.side:
+            self._resize(side)
+        step = (width - side) / (columns - 1) if columns > 1 else side + gap
         self.cards = []
         if not albums:
             canvas.create_text(width // 2, px(120), text=self.empty() if self.empty else "",
@@ -186,7 +194,7 @@ class AlbumGrid(tk.Frame):
         title_font, detail_font = (theme.DISPLAY, 11, "bold"), (theme.FONT, 9)
         measure = theme.measurer(canvas, title_font)
         measure_detail = theme.measurer(canvas, detail_font)
-        cover = px(COVER)
+        cover = side
         row_height = cover + px(62)
         for index, album in enumerate(albums):
             r, c = divmod(index, columns)
@@ -216,6 +224,14 @@ class AlbumGrid(tk.Frame):
             canvas.yview_moveto(0)
         self._want_visible_covers()
 
+    def _resize(self, side):
+        """Covers are drawn side across from now on: the images made at the old size are let go."""
+        self.side = side
+        self.covers.clear()
+        self.cover_art.clear()
+        self.blanks.clear()
+        self.plain = self.hovered = None
+
     def cover(self, album):
         """The PhotoImage of album's cover, read now if it is not in (for a cover shown outside the grid);
         its placeholder until then, and without one."""
@@ -227,13 +243,13 @@ class AlbumGrid(tk.Frame):
     def _blank(self, title):
         """(PIL image, PhotoImage) of the placeholder for an album called title."""
         if title not in self.blanks:
-            art = placeholder(self.px(COVER), self.px(14), title)
+            art = placeholder(self.side, self.px(14), title)
             self.blanks[title] = art, ImageTk.PhotoImage(art, master=self)
         return self.blanks[title]
 
     def _plain(self):
         if self.plain is None:
-            side = self.px(COVER)
+            side = self.side
             self.plain = ImageTk.PhotoImage(rounded(Image.new("RGB", (side, side), theme.STRIPE), self.px(14),
                                                     theme.SURFACE), master=self)
         return self.plain
@@ -288,7 +304,7 @@ class AlbumGrid(tk.Frame):
         canvas.delete("ring")
         if not self.picked:
             return
-        side = px(COVER) + px(8)
+        side = self.side + px(8)
         if self.ring is None or self.ring.width() != side:
             image = Image.new("RGBA", (side * 4, side * 4), (0, 0, 0, 0))
             ImageDraw.Draw(image).rounded_rectangle((2, 2, side * 4 - 3, side * 4 - 3), radius=px(17) * 4,
@@ -324,7 +340,7 @@ class AlbumGrid(tk.Frame):
         canvas.delete("badge")
         if self.badge is None or not self.cards:
             return
-        cover = px(COVER)
+        cover = self.side
         for index, (album, _) in enumerate(self.cards):
             text = self.badge(album)
             if text is None or not canvas.find_withtag(f"img{index}"):
@@ -360,9 +376,9 @@ class AlbumGrid(tk.Frame):
             return
         top = self.canvas.canvasy(0)
         bottom = top + self.canvas.winfo_height()
-        margin = self.px(COVER) * 2
+        margin = self.side * 2
         near = [(i, album) for i, (album, y) in enumerate(self.cards)
-                if y + self.px(COVER) >= top - margin and y <= bottom + margin]
+                if y + self.side >= top - margin and y <= bottom + margin]
         self._forget_far({album.key for _, album in near}, {album.title or tr("未知专辑") for _, album in near})
         for index, album in near:
             if album.key in self.covers or album.key in self.no_cover:
@@ -395,7 +411,7 @@ class AlbumGrid(tk.Frame):
             return
         for _, album in wanted:
             self.cover_wanted.add(album.key)
-        generation, side, radius, background = self.cover_gen, self.px(COVER), self.px(14), theme.SURFACE
+        generation, side, radius, background = self.cover_gen, self.side, self.px(14), theme.SURFACE
         read = self.read_cover
 
         def work():
@@ -424,6 +440,8 @@ class AlbumGrid(tk.Frame):
                 while True:
                     generation, index, key, image = self.cover_queue.get_nowait()
                     self.cover_wanted.discard(key)
+                    if image is not None and image.width != self.side:
+                        continue  # read before the window changed size: read again at the new one when wanted
                     if image is None:  # no artwork: remembered, so the placeholder stays and it is not read again
                         self.no_cover.add(key)
                         if generation == self.cover_gen and index >= 0 and index < len(self.cards):

@@ -4167,7 +4167,8 @@ def main():
     folder = next((p for p in paths if p.is_dir() and (p / "iPod_Control/iTunes").is_dir()), None)
     sources = [p for p in paths if p != folder]
     def start():
-        preview = (lambda: app.add_files(sources)) if sources else None
+        # Files opened with the program (dropped on its icon) go the way of a drop on 直接传到 iPod.
+        preview = (lambda: app.drop_to_ipod([str(p) for p in sources])) if sources else None
         if folder:
             app.load(folder, after_load=preview)
         else:
