@@ -56,9 +56,10 @@ class WindowFit(unittest.TestCase):
             grid.draw()
             xs = columns(grid)
             sizes[width] = (len(xs), grid.side)
-            # The gaps between covers keep their width; the covers grow or shrink to fill the row.
+            # The gaps between covers keep their width; the covers grow or shrink to fill the row. A cover's side
+            # is a multiple of 4, so the few pixels left over widen the gaps a little.
             gaps = {round(b - a - grid.side) for a, b in zip(xs, xs[1:])}
-            self.assertTrue(all(abs(g - px(album_grid.GAP)) <= 4 for g in gaps), (width, gaps))
+            self.assertTrue(all(px(album_grid.GAP) - 1 <= g <= px(album_grid.GAP) + 8 for g in gaps), (width, gaps))
         counts = [n for n, _ in sizes.values()]
         self.assertEqual(counts[0], 3)
         self.assertEqual(counts, sorted(counts))

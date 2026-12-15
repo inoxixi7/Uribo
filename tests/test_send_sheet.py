@@ -109,7 +109,7 @@ class SendSheetTests(SheetWindow):
         self.assertEqual(self.ui.view, "local")  # the page does not move
 
     def test_a_drop_and_add_files_open_the_sheet_too(self):
-        event = SimpleNamespace(data=str(FIXTURES / "tone.mp3"))
+        event = SimpleNamespace(data=(FIXTURES / "tone.mp3").as_posix())  # tkdnd gives forward slashes
         self.ui.drop_files(event)
         self.sheet().start()
         self.settle(lambda: len(self.tracks()) == 1)

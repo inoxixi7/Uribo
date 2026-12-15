@@ -2,7 +2,6 @@ import gc
 import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from types import SimpleNamespace
 from urllib.parse import parse_qs, urlsplit
 import time
 import tkinter as tk
@@ -291,12 +290,12 @@ class UpdateInterfaceTests(unittest.TestCase):
         ui = self.ui
         self.check(NEWER)
         with patch.object(app.messagebox, "showwarning") as warned:
-            song = SimpleNamespace(is_video=False, is_podcast=False, is_audiobook=False)
-            ui.pending = {Path("a.mp3"): song}
+            # A batch waiting to follow the transfer in progress holds the update back too.
+            ui.send_later = [([Path("a.mp3")], None, None, None, None)]
             self.history((HISTORY, NEWER))  # reading the history is always allowed
             self.button(OFFER_BUTTON).invoke()
-            self.assertIn("待传列表里还有 1 首歌曲", warned.call_args.args[1])
-            ui.pending = {}
+            self.assertIn("请等待当前操作完成后再更新", warned.call_args.args[1])
+            ui.send_later = []
             ui.busy = True
             ui.download_update()
             ui.busy = False

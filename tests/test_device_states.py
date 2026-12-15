@@ -87,6 +87,7 @@ class ReadOnly(States):
                          ("不能传到「测试 iPod」", "3 首", ["知道了"]))
         self.assertEqual(sheet.plan.readonly[0], "曲库缺少签名，要先用 iTunes 同步一次")
         self.assertIsNone(sheet.format_box)
+        self.window.update()  # Windows sends no pointer event to a window not yet shown
         sheet.help_link.event_generate("<Button-1>")
         self.assertIn("iTunes", self.info.call_args.args[1])  # 了解怎么解决: the whole explanation
         sheet.start()  # Return and the button both just close it

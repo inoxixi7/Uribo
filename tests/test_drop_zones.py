@@ -164,7 +164,7 @@ class DropZones(SheetWindow):
         left, top, right, bottom = canvas.bbox("card")
         x = canvas.winfo_rootx() + (left + right) // 2
         y = canvas.winfo_rooty() + (top + bottom) // 2 - int(canvas.canvasy(0))
-        over = SimpleNamespace(x_root=x, y_root=y, data=str(self.single))
+        over = SimpleNamespace(x_root=x, y_root=y, data=self.single.as_posix())
         self.assertEqual(sidebar._drag_over(over), "copy")
         self.assertEqual(sidebar.drop_state, "hover")
         away = SimpleNamespace(x_root=canvas.winfo_rootx() + 4, y_root=canvas.winfo_rooty() + 4, data="")

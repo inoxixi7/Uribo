@@ -76,14 +76,16 @@ def _candidates(raw, base):
         elif re.match(r"^/[a-zA-Z]:[/\\]", value):  # file:///C:/Music/...
             value = value[1:]
     windows = re.match(r"^[a-zA-Z]:[/\\]", value) or "\\" in value
-    if windows and not Path(value).is_absolute():
-        # A playlist written on Windows: look for the path under the playlist's folder with its drive
-        # dropped, then with each leading folder dropped in turn (C:\Users\x\Music\Album\01.mp3 also
-        # tries Music/Album/01.mp3, Album/01.mp3 and 01.mp3), so a library copied here still resolves.
+    if windows:
+        # A playlist written on Windows: the path itself when this computer can read it, then the path under
+        # the playlist's folder with its drive dropped, then with each leading folder dropped in turn
+        # (C:\Users\x\Music\Album\01.mp3 also tries Music/Album/01.mp3, Album/01.mp3 and 01.mp3), so a
+        # library copied here, from another Mac or another Windows computer, still resolves.
+        own = [Path(value)] if Path(value).is_absolute() else []
         parts = PureWindowsPath(value).parts
         if PureWindowsPath(value).anchor:
             parts = parts[1:]
-        return [Path(base, *parts[i:]) for i in range(len(parts))]
+        return own + [Path(base, *parts[i:]) for i in range(len(parts))]
     path = Path(value).expanduser()
     return [path if path.is_absolute() else base / path]
 

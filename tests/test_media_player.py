@@ -1,3 +1,4 @@
+import faulthandler
 import gc
 import json
 import subprocess
@@ -219,6 +220,10 @@ class ChunkedPlaybackTests(unittest.TestCase):
 
 class PlaybackAndSubtitlePreviewUITests(unittest.TestCase):
     def setUp(self):
+        # These tests once hung on a CI runner until the job timed out; a hang now prints where every thread
+        # was and ends the run instead.
+        faulthandler.dump_traceback_later(300, exit=True)
+        self.addCleanup(faulthandler.cancel_dump_traceback_later)
         sheets = confirm_sheets(app)  # 下一步 in the preview returns to the sheet: answer it with 开始传输
         sheets.start()
         self.addCleanup(sheets.stop)
