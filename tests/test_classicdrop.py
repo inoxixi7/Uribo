@@ -21,6 +21,30 @@ GUID = bytes.fromhex("0011223344556677")
 FIXTURES = ROOT / "tests" / "fixtures"
 
 
+def confirm_sheets(app_module, *, review=False, **choices):
+    """Patch the 传到 iPod sheet of app_module so that each one is answered at once, as a click on 开始传输 with
+    what it preselects (or with choices: duplicate, format, target). review=True answers the first one with
+    逐首检查… instead, which opens the import preview. Use as a context manager; .plans lists what was shown."""
+    from send_sheet import Choices
+
+    shown = []
+
+    class Answered:
+        def __init__(self, parent, px, plan, *, on_close, duplicate="skip", fmt="auto"):
+            self.plan = plan
+            shown.append(plan)
+            picked = Choices(choices.get("duplicate", duplicate),
+                             choices.get("format", fmt if fmt in plan.formats or not plan.formats else plan.formats[0]),
+                             choices.get("target", plan.target), False)
+            action = "review" if review and len(shown) == 1 else "send"
+            parent.after(0, on_close, (action, picked))
+
+    Answered.plans = shown  # what `with confirm_sheets(...) as sheets` gives
+    patcher = patch.object(app_module, "SendSheet", Answered)
+    patcher.plans = shown
+    return patcher
+
+
 def mock_device(root, model=None):
     """An empty signed library. model is the catalog number the device reports, such as MB754 for a nano."""
     (root / DB).parent.mkdir(parents=True)

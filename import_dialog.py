@@ -106,8 +106,9 @@ class ImportDialog(tk.Toplevel):
                  subtitle_size=DEFAULT_SUBTITLE_SIZE, on_subtitle_style=None,
                  video_fit=DEFAULT_VIDEO_FIT, on_video_fit=None,
                  lyrics_mode=DEFAULT_LYRICS_MODE, supports_lyrics=True,
-                 cover_region=DEFAULT_COVER_REGION, on_cover_region=None, on_open_settings=None):
-        """on_open_settings(dialog) opens the 设置 window over this one; without it the link is not shown."""
+                 cover_region=DEFAULT_COVER_REGION, on_cover_region=None, on_open_settings=None, review=False):
+        """on_open_settings(dialog) opens the 设置 window over this one; without it the link is not shown.
+        review: opened from 逐首检查… on the 传到 iPod sheet, so 下一步 takes the songs back there."""
         super().__init__(parent)
         self.withdraw()
         self.title(tr("导入预览"))
@@ -163,6 +164,7 @@ class ImportDialog(tk.Toplevel):
         self.rows = {s.key: self._fit_song(s, apply_default=False) for s in initial}
         self.key_by_iid = {str(s.key): s.key for s in initial}
         self.editing = bool(self.rows)
+        self.review = review
         self.selected_paths = ()
         self.snapshot = snapshot
         self.targets = playlist_targets(snapshot if device_name else None)
@@ -461,8 +463,10 @@ class ImportDialog(tk.Toplevel):
         self.queue_button = ttk.Button(buttons, text=tr("保存到待传") if self.editing else tr("加入待传"),
                                       command=lambda: self.finish(False),
                                       style="TButton" if self.device_name else "Accent.TButton")
-        self.queue_button.pack(side="left", padx=px(4))
-        self.send_button = ttk.Button(buttons, text=tr("确认传入 iPod"), style="Accent.TButton", command=lambda: self.finish(True))
+        if not self.review:
+            self.queue_button.pack(side="left", padx=px(4))
+        self.send_button = ttk.Button(buttons, text=tr("下一步") if self.review else tr("确认传入 iPod"),
+                                      style="Accent.TButton", command=lambda: self.finish(True))
         if self.device_name:
             self.send_button.pack(side="left", padx=px(4, 0))
 

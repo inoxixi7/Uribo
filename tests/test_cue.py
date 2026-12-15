@@ -15,7 +15,7 @@ from mutagen.apev2 import APEBinaryValue, APEv2
 from mutagen.mp4 import MP4
 from mutagen.wavpack import WavPack
 
-from test_classicdrop import DB, Device, mock_device
+from test_classicdrop import confirm_sheets, mock_device, DB, Device
 from test_formats_playlists import ffmpeg
 from test_native_covers import ART_DB, FORMATS, picture
 import app
@@ -49,6 +49,9 @@ def scan(paths, known=None):
 
 class CueSplitTests(unittest.TestCase):
     def setUp(self):
+        sheets = confirm_sheets(app)  # 下一步 in the preview returns to the sheet: answer it with 开始传输
+        sheets.start()
+        self.addCleanup(sheets.stop)
         temp = TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.site = Path(temp.name).resolve()

@@ -94,14 +94,18 @@ def _font_files():
 
 
 class LocalLibraryPanel(tk.Frame):
-    def __init__(self, master, px, *, store, on_send, on_queue, on_status, on_changed=None):
+    def __init__(self, master, px, *, store, on_send, on_status, on_changed=None, on_selection=None, on_play=None):
         """on_send(name, paths) sends paths (in order) to the iPod as playlist name, or as loose songs when name
-        is None; on_queue(paths) puts songs in the import preview; on_status(text) shows a line in the status bar.
+        is None; on_status(text) shows a line in the status bar; on_selection() follows what is selected (the
+        window shows its bar of actions, see selection()); on_play(path, label) plays a song.
         The window shows the page title, the 专辑 / 艺人 / 歌曲 choice (set_mode) and the ⋯ menu (fill_menu)."""
         super().__init__(master, bg=theme.SURFACE)
         self.px = px
         self.store = store
-        self.on_send, self.on_queue, self.on_status, self.on_changed = on_send, on_queue, on_status, on_changed
+        self.on_send, self.on_status, self.on_changed = on_send, on_status, on_changed
+        self.on_selection, self.on_play = on_selection, on_play
+        self.picked = []           # keys of the albums selected in the grid, in the order they were picked
+        self.ring = None           # the PhotoImage of the ring drawn round a selected album
         self.library = local_library.LocalLibrary.load(store) if store else local_library.LocalLibrary()
         self.mode = "albums"
         self.query = ""
@@ -146,6 +150,7 @@ class LocalLibraryPanel(tk.Frame):
         self.canvas.configure(yscrollcommand=lambda a, b: (grid_scroll.set(a, b), self._want_visible_covers()))
         self.canvas.bind("<Configure>", lambda _: self._draw_grid())
         _bind_mousewheel(self.canvas, self.canvas)
+        self.canvas.bind("<ButtonRelease-1>", self._grid_click, add="+")
 
         # Detail header (album, artist or playlist) over a song table, with an optional list on the left.
         self.list_box = tk.Frame(self.body, bg=theme.SURFACE)
@@ -186,10 +191,8 @@ class LocalLibraryPanel(tk.Frame):
         self.head_detail.grid(row=2, column=1, sticky="nw", pady=px(2, 0))
         self.head_actions = tk.Frame(head, bg=theme.SURFACE)
         self.head_actions.grid(row=3, column=1, sticky="w", pady=px(12, 0))
-        self.send_button = ttk.Button(self.head_actions, style="Accent.TButton", text=tr("传入 iPod"), command=self.send)
-        self.send_button.pack(side="left")
-        self.add_button = ttk.Button(self.head_actions, text=tr("加入歌单 ▾"), command=self.add_menu)
-        self.add_button.pack(side="left", padx=px(8, 0))
+        # A playlist is sent whole from its page; songs and albums are sent from the bar a selection brings up.
+        self.send_button = ttk.Button(self.head_actions, style="Accent.TButton", text=tr("传到 iPod"), command=self.send)
         self.back_button = ttk.Button(self.head_actions, text=tr("← 返回专辑"), style="Tool.TButton", command=self.close_album)
         self.list_tools = tk.Frame(self.head_actions, bg=theme.SURFACE)
         for label, action in ((tr("上移"), lambda: self.move(-1)), (tr("下移"), lambda: self.move(1)),
@@ -216,7 +219,9 @@ class LocalLibraryPanel(tk.Frame):
         self.tree.bind("<Button-2>" if system.MAC else "<Button-3>", self._context)
         if system.MAC:
             self.tree.bind("<Control-Button-1>", self._context)
-        self.tree.bind("<Double-1>", lambda _: self.queue_selected())
+        self.tree.bind("<Double-1>", lambda _: self.play_selected())
+        self.tree.bind("<<TreeviewSelect>>", lambda _: self._selection_changed(), add="+")
+        self.tree.bind("<Command-a>" if system.MAC else "<Control-a>", self._select_all)
         theme.hover_rows(self.tree, theme.HOVER)
         theme.cell_tips(self.tree, px)
 
@@ -322,11 +327,79 @@ class LocalLibraryPanel(tk.Frame):
             self.list_box.grid(row=0, column=0, sticky="nsew")
             self._fill_detail()
         self._buttons()
+        self._selection_changed()
 
     def _buttons(self):
         has_rows = bool(self.tree.get_children())
         self.send_button.configure(state="disabled" if self.busy or not has_rows else "normal")
-        self.add_button.configure(state="normal" if has_rows else "disabled")
+
+    # --- selection ------------------------------------------------------------------------------------
+
+    def selection(self):
+        """(albums, paths): the albums picked in the grid (0 when songs are selected in a table) and the songs."""
+        if self.grid_box.winfo_ismapped() and self.album is None:
+            albums = {a.key: a for a in self.library.albums(self.query)}
+            chosen = [albums[k] for k in self.picked if k in albums]
+            return len(chosen), [t.path for a in chosen for t in a.tracks]
+        if self.list_box.winfo_ismapped():
+            return 0, self._selected_paths(all_if_none=False)
+        return 0, []
+
+    def clear_selection(self):
+        if self.picked:
+            self.picked = []
+            self._draw_rings()
+        if self.tree.selection():
+            self.tree.selection_set(())
+        self._selection_changed()
+
+    def _selection_changed(self):
+        if self.on_selection:
+            self.on_selection()
+
+    def _select_all(self, _=None):
+        self.tree.selection_set(self.tree.get_children())
+        return "break"
+
+    def _pick_album(self, event, album):
+        """A click picks an album (⌘ / Ctrl-click adds or takes it away); a double click opens it."""
+        toggle = event.state & (0x0008 if system.MAC else 0x0004)
+        if toggle:
+            if album.key in self.picked:
+                self.picked.remove(album.key)
+            else:
+                self.picked.append(album.key)
+        else:
+            self.picked = [album.key]
+        self._draw_rings()
+        self._selection_changed()
+        return "break"
+
+    def _grid_click(self, event):
+        """A click between the cards clears the albums picked."""
+        if self.canvas.find_withtag("current") and any(t.startswith("card") for t in
+                                                         self.canvas.gettags("current")):
+            return
+        if self.picked:
+            self.picked = []
+            self._draw_rings()
+            self._selection_changed()
+
+    def _draw_rings(self):
+        canvas, px = self.canvas, self.px
+        canvas.delete("ring")
+        if not self.picked:
+            return
+        side = px(COVER) + px(8)
+        if self.ring is None or self.ring.width() != side:
+            image = Image.new("RGBA", (side * 4, side * 4), (0, 0, 0, 0))
+            ImageDraw.Draw(image).rounded_rectangle((2, 2, side * 4 - 3, side * 4 - 3), radius=px(17) * 4,
+                                                    outline=theme.BLUE, width=px(3) * 4)
+            self.ring = ImageTk.PhotoImage(image.resize((side, side), Image.Resampling.LANCZOS), master=self)
+        for index, (album, _) in enumerate(self.cards):
+            if album.key in self.picked:
+                x, y = canvas.coords(f"img{index}")[:2]
+                canvas.create_image(x - px(4), y - px(4), anchor="nw", image=self.ring, tags=("ring",))
 
     # --- album grid -----------------------------------------------------------------------------------
 
@@ -339,7 +412,8 @@ class LocalLibraryPanel(tk.Frame):
         self.cover_gen += 1
         self.cover_wanted.clear()
         albums = self.library.albums(self.query)
-        width = max(canvas.winfo_width(), px(CARD))
+        inset = px(5)  # room for the ring round a picked album in the first column and row
+        width = max(canvas.winfo_width() - 2 * inset, px(CARD))
         card, gap = px(COVER), px(GAP)
         columns = max(1, (width + gap) // (card + gap))
         # The columns span the whole width: the room left over goes into the gaps between them.
@@ -357,7 +431,7 @@ class LocalLibraryPanel(tk.Frame):
         row_height = cover + px(62)
         for index, album in enumerate(albums):
             r, c = divmod(index, columns)
-            x, y = round(c * step), r * row_height
+            x, y = inset + round(c * step), inset + r * row_height
             tag = f"card{index}"
             image = self.covers.get(album.key)
             canvas.create_image(x, y, anchor="nw", image=image or self._blank(album.title), tags=(tag, f"img{index}"))
@@ -367,12 +441,18 @@ class LocalLibraryPanel(tk.Frame):
                                text=theme.ellipsize(tr("{artist} · {n} 首", artist=album.artist, n=len(album.tracks)),
                                                     measure_detail, cover))
             canvas.tag_bind(tag, "<ButtonPress-1>", lambda _, i=index, a=album: self._hover(i, a, theme.PRESS_LAYER))
-            canvas.tag_bind(tag, "<ButtonRelease-1>", lambda _, a=album: self.open_album(a))
+            canvas.tag_bind(tag, "<ButtonRelease-1>", lambda e, a=album: self._pick_album(e, a))
+            canvas.tag_bind(tag, "<Double-1>", lambda _, a=album: self.open_album(a))
+            canvas.tag_bind(tag, "<Button-2>" if system.MAC else "<Button-3>",
+                            lambda e, a=album: self._album_context(e, a))
             canvas.tag_bind(tag, "<Enter>", lambda _, i=index, a=album: self._hover(i, a, theme.HOVER_LAYER))
             canvas.tag_bind(tag, "<Leave>", lambda _, i=index, a=album: self._hover(i, a, 0))
             self.cards.append((album, y))
         rows = (len(albums) + columns - 1) // columns
-        canvas.configure(scrollregion=(0, 0, width, rows * row_height + px(10)))
+        canvas.configure(scrollregion=(0, 0, width + 2 * inset, rows * row_height + px(10)))
+        shown = {a.key for a in albums}
+        self.picked = [k for k in self.picked if k in shown]
+        self._draw_rings()
         if reset:
             canvas.yview_moveto(0)
         self._want_visible_covers()
@@ -498,7 +578,7 @@ class LocalLibraryPanel(tk.Frame):
                 self._fill_side()
         else:
             self.side_pane.grid_remove()
-        for widget in (self.back_button, self.list_tools):
+        for widget in (self.send_button, self.back_button, self.list_tools):
             widget.pack_forget()
         # The page title already names a playlist and the list of all songs; an album and an artist are named here.
         if self.album is not None or self.mode == "artists":
@@ -520,7 +600,7 @@ class LocalLibraryPanel(tk.Frame):
             if cover is None:
                 self._load_covers([(-1, self.album)])
             self.head_cover.grid()
-            self.back_button.pack(side="left", padx=px(8, 0))
+            self.back_button.pack(side="left")
         elif self.mode == "artists":
             songs = self.library.artist_songs(self.artist) if self.artist else []
             self.head_kicker.configure(text=tr("艺人"))
@@ -548,6 +628,7 @@ class LocalLibraryPanel(tk.Frame):
                 if missing:
                     detail.append(tr("{n} 首不在曲库文件夹里", n=missing))
                 self.head_detail.configure(text=" · ".join(detail))
+                self.send_button.pack(side="left")
                 self.list_tools.pack(side="left", padx=px(14, 0))
             else:
                 self.head_detail.configure(text=tr("在左边点「＋ 新建歌单」，或从「⋯」导入 .m3u / .m3u8 文件。"))
@@ -556,6 +637,10 @@ class LocalLibraryPanel(tk.Frame):
             self.head_kicker.configure(text=tr("歌曲"))
             self.head_title.configure(text=tr("全部歌曲"))
             self.head_detail.configure(text="")  # the count is beside the page title
+        if self.head_actions.pack_slaves():
+            self.head_actions.grid()
+        else:
+            self.head_actions.grid_remove()
         words = self.query.casefold().split()
         selected = set(self.tree.selection())
         self.tree.delete(*self.tree.get_children())
@@ -579,23 +664,27 @@ class LocalLibraryPanel(tk.Frame):
     # --- actions --------------------------------------------------------------------------------------
 
     def send(self):
-        if self.busy:
-            return
+        """传到 iPod at the head of a playlist: the whole playlist, by its name and in its order."""
         playlist = self.library.playlist(self.playlist_uid) if self.mode == "playlists" and self.album is None else None
-        if playlist is not None and not self.tree.selection():
+        if playlist is not None and not self.busy:
             self.on_send(playlist.name, list(playlist.paths))
-        elif self.album is not None and not self.tree.selection():
-            self.on_send(None, [t.path for t in self.album.tracks])
-        else:
-            self.on_send(None, self._selected_paths())
 
-    def queue_selected(self):
-        paths = self._selected_paths(all_if_none=False)
-        if paths and not self.busy:
-            self.on_queue(paths)
+    def send_selected(self):
+        """传到 iPod on the selection bar: the albums or songs selected."""
+        paths = self.selection()[1]
+        if paths:
+            self.on_send(None, paths)
+
+    def play_selected(self):
+        paths = self.selection()[1]
+        if paths and self.on_play:
+            track = self.library.tracks.get(paths[0])
+            label = (f"{track.title} · {track.shown_artist}" if track.shown_artist else track.title) if track \
+                else str(paths[0])
+            self.on_play(paths[0], label)
 
     def add_menu(self, widget=None):
-        paths = self._selected_paths()
+        paths = self.selection()[1]
         if not paths:
             return
         menu = tk.Menu(self, tearoff=False)
@@ -606,8 +695,9 @@ class LocalLibraryPanel(tk.Frame):
         if menu.index("end") is not None:
             menu.add_separator()
         menu.add_command(label=tr("新建歌单…"), command=lambda: self.new_playlist(paths))
-        widget = widget or self.add_button
-        menu.tk_popup(widget.winfo_rootx(), widget.winfo_rooty() + widget.winfo_height())
+        menu.update_idletasks()
+        # From the bar at the foot of the window: the menu opens upward, over the page.
+        menu.tk_popup(widget.winfo_rootx(), widget.winfo_rooty() - menu.winfo_reqheight())
 
     def _add_to(self, uid, paths):
         self.library.add_to_playlist(uid, paths)
@@ -638,6 +728,28 @@ class LocalLibraryPanel(tk.Frame):
             menu.add_command(label=tr("移出歌单"), command=self.remove_entries)
         menu.add_separator()
         menu.add_command(label=tr("在文件夹中显示"), command=lambda: system.reveal(paths[0]))
+        menu.tk_popup(event.x_root, event.y_root)
+        return "break"
+
+    def _album_context(self, event, album):
+        if album.key not in self.picked:
+            self.picked = [album.key]
+            self._draw_rings()
+            self._selection_changed()
+        paths = self.selection()[1]
+        menu = tk.Menu(self, tearoff=False)
+        menu.add_command(label=tr("传到 iPod…"), command=lambda: self.on_send(None, paths),
+                         state="disabled" if self.busy else "normal")
+        add = tk.Menu(menu, tearoff=False)
+        for playlist in self.library.playlists:
+            add.add_command(label=playlist.name, command=lambda u=playlist.uid: self._add_to(u, paths))
+        if self.library.playlists:
+            add.add_separator()
+        add.add_command(label=tr("新建歌单…"), command=lambda: self.new_playlist(paths))
+        menu.add_cascade(label=tr("加入歌单"), menu=add)
+        menu.add_separator()
+        menu.add_command(label=tr("打开专辑"), command=lambda: self.open_album(album))
+        menu.add_command(label=tr("在文件夹中显示"), command=lambda: system.reveal(album.tracks[0].path))
         menu.tk_popup(event.x_root, event.y_root)
         return "break"
 

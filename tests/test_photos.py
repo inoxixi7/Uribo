@@ -349,13 +349,10 @@ class PhotoUITests(unittest.TestCase):
             window.update()
 
             self.assertIn("photos", ui.keys)
-            self.assertTrue(ui.send_button.winfo_manager())
             ui.view = "photos"
             ui.render()
             window.update()
             self.assertTrue(ui.photo_panel.winfo_manager())
-            # Photos go to the iPod as soon as they are added, so 传入 iPod (the queue's button) is not shown.
-            self.assertFalse(ui.send_button.winfo_manager())
 
             with patch.object(app, "BACKUPS", backups), \
                  patch.object(app.messagebox, "showerror") as show_err:
@@ -390,7 +387,6 @@ class PhotoUITests(unittest.TestCase):
             ui.view = "library"
             ui.render()
             window.update()
-            self.assertTrue(ui.send_button.winfo_manager())  # back for the queue in the other views
             ui.view = "photos"
             ui.render()
             window.update()

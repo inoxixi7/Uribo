@@ -29,7 +29,8 @@ PALETTES = {
         THUMB_HOVER="#a9b0b8", THUMB_PRESSED="#8f97a0", OK_FILL="#dcefe2", OK_TEXT="#1f6a3b", WARN_FILL="#f8edd2",
         WARN_TEXT="#7a5300", FLOW="#eceef1", FLOW_TITLE="#23272c", FLOW_DETAIL="#6b737c", FLOW_MIRROR=0.42,
         FLOW_SHADE=0.16, ALERT="#c62828", FIELD="#ffffff", CARD="#ffffff", TONAL="#ffffff", TONAL_TEXT="#23272c",
-        OUTLINE="#c9ced4", AUDIO="#3f7fe0", VIDEO="#9a5bd3", OTHER="#e5ad32"),
+        OUTLINE="#c9ced4", AUDIO="#3f7fe0", VIDEO="#9a5bd3", OTHER="#e5ad32",
+        DOCK="#2b2f36", DOCK_TEXT="#ffffff", DOCK_MUTED="#b4bac3", DOCK_EDGE="#565c66"),
     "dark": dict(
         NAVY="#eceef0", BLUE="#4a8bea", MUTED="#9aa1aa", LINE="#36393e", SIDE="#1d1e20", SURFACE="#26272a",
         BAR="#1a1b1d", STRIPE="#2b2c30", HOVER="#303135", FIELD_LINE="#4a4d52", FAINT="#6f757d", HOVER_LINE="#6f757d",
@@ -38,7 +39,8 @@ PALETTES = {
         THUMB_HOVER="#575a60", THUMB_PRESSED="#6a6e74", OK_FILL="#1d3a28", OK_TEXT="#8fd8a8", WARN_FILL="#3d321a",
         WARN_TEXT="#e8c27c", FLOW="#1d1e20", FLOW_TITLE="#ffffff", FLOW_DETAIL="#9aa1aa", FLOW_MIRROR=0.5,
         FLOW_SHADE=0.22, ALERT="#ff8a80", FIELD="#1f2023", CARD="#2e2f33", TONAL="#34363a", TONAL_TEXT="#eceef0",
-        OUTLINE="#45484d", AUDIO="#4f8ff0", VIDEO="#ad72e3", OTHER="#e9b544"),
+        OUTLINE="#45484d", AUDIO="#4f8ff0", VIDEO="#ad72e3", OTHER="#e9b544",
+        DOCK="#3a3c42", DOCK_TEXT="#ffffff", DOCK_MUTED="#b4bac3", DOCK_EDGE="#5e626a"),
 }
 CURRENT = "light"
 ICON = None  # path of the .ico file, set by the application
@@ -48,6 +50,7 @@ NAVY = BLUE = MUTED = LINE = SIDE = SURFACE = BAR = STRIPE = HOVER = FIELD_LINE 
 NAV_HOVER = SELECTED = SELECTED_TEXT = PRESSED = ACCENT_TEXT = ACCENT_HOVER = ACCENT_PRESSED = OFF_FILL = ""
 OFF_TEXT = THUMB = THUMB_HOVER = THUMB_PRESSED = OK_FILL = OK_TEXT = WARN_FILL = WARN_TEXT = ALERT = ""
 FLOW = FLOW_TITLE = FLOW_DETAIL = FIELD = CARD = TONAL = TONAL_TEXT = OUTLINE = AUDIO = VIDEO = OTHER = ""
+DOCK = DOCK_TEXT = DOCK_MUTED = DOCK_EDGE = ""  # the dark bar of actions that appears with a selection
 FLOW_MIRROR = FLOW_SHADE = 0.0
 
 
@@ -333,6 +336,7 @@ BUTTON_KINDS = {  # style: (corner, bold, padding)
     "Chip.TButton": ("key", False, (11, 4)),
     "ChipOn.TButton": ("key", False, (11, 4)),
     "Flat.TButton": ("key", False, (8, 4)),  # plain dark words on the surface, as in the sidebar's foot
+    "Dock.TButton": ("key", False, (14, 5)),  # outlined white words on the dark selection bar
 }
 
 
@@ -348,6 +352,8 @@ def _button_look(kind, background):
         fill, label, edge = background, NAVY, OUTLINE
     elif kind == "Flat.TButton":
         fill, label, edge = background, NAVY, None
+    elif kind == "Dock.TButton":
+        fill, label, edge = background, DOCK_TEXT, DOCK_EDGE
     else:  # a key cap: white (or raised grey in dark) with a hairline edge
         fill, label, edge = TONAL, TONAL_TEXT, OUTLINE
     layers = state_layers(fill, NAVY if label == BLUE and fill == background else label)
@@ -556,6 +562,13 @@ def apply(root, px):
     style.configure("TProgressbar", troughcolor=LINE, background=BLUE, bordercolor=LINE, lightcolor=BLUE,
                     darkcolor=BLUE, thickness=px(4))
     style.configure("TSeparator", background=LINE, lightcolor=LINE, darkcolor=LINE, bordercolor=LINE)
+    for check in ("TRadiobutton", "TCheckbutton"):
+        style.configure(check, indicatorbackground=FIELD, indicatorforeground=BLUE, upperbordercolor=FIELD_LINE,
+                        lowerbordercolor=FIELD_LINE, indicatormargin=px(0, 0, 6, 0), focuscolor=SURFACE)
+        style.map(check, indicatorbackground=[("disabled", BAR), ("pressed", HOVER)],
+                  background=[("active", SURFACE)])
+        style.configure("Card." + check, background=CARD, focuscolor=CARD)
+        style.map("Card." + check, background=[("active", CARD)])
     _flat_scales(root, style, px)
     return style
 

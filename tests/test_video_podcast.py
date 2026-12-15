@@ -14,7 +14,7 @@ from unittest.mock import patch
 from imageio_ffmpeg import get_ffmpeg_exe
 from PIL import Image
 
-from test_classicdrop import FIXTURES, ROOT, mock_device
+from test_classicdrop import confirm_sheets, mock_device, FIXTURES, ROOT
 from test_all_ipods import make_cdb_device, make_shuffle_device
 
 sys.path.insert(0, str(ROOT))
@@ -356,6 +356,11 @@ class PodcastFeedTests(unittest.TestCase):
 
 
 class VideoPodcastUITests(unittest.TestCase):
+    def setUp(self):
+        sheets = confirm_sheets(app)  # 下一步 in the preview returns to the sheet: answer it with 开始传输
+        sheets.start()
+        self.addCleanup(sheets.stop)
+
     def make_window(self):
         window = app.TkinterDnD.Tk()
         def cleanup():
@@ -400,13 +405,12 @@ class VideoPodcastUITests(unittest.TestCase):
             ), None))
             song = next(iter(preview.rows.values()))
             self.assertEqual((song.copy_requires_alac, song.mode, song.choices), (True, "aac", ("aac",)))
-            preview.finish(False)
-            self.assertEqual(ui.pending[song.key].mode, "aac")
+            preview.cancel()
             # Offline preview may still have selected copy; the real device must override that too.
             original, errors = scan_inputs([source], {}, lambda _: None, lambda: False)
             self.assertEqual(errors, [])
             self.assertEqual(original[0].mode, "copy")
-            for reviewed in (ui.pending[song.key], original[0]):
+            for reviewed in (song, original[0]):
                 added, skipped, _, _ = transfer_with_duplicates(
                     dev, {song.key: reviewed}, site / "backup", decisions={song.key: "keep_both"})
                 self.assertEqual((added, skipped), (1, 0))
@@ -763,6 +767,7 @@ class VideoPodcastUITests(unittest.TestCase):
 
             window = self.make_window()
             ui = app.App(window, settings=settings_path)
+            ui.device = mock_device(site / "iPod", model="MC293")  # 逐首检查… is on the way to an iPod
             window.geometry("960x620+28000+28000")
             window.update()
 
@@ -917,7 +922,8 @@ class VideoPodcastUITests(unittest.TestCase):
                          patch.object(app.messagebox, "showwarning") as show_warn:
                         dlg.send_button.invoke()
                         self.wait_until(window, lambda: not dlg.winfo_exists())
-                        self.wait_until(window, lambda: not ui.busy, timeout=30)
+                        # 下一步 goes back to the sheet, which checks the iPod before the transfer starts.
+                        self.wait_until(window, lambda: not ui.busy and ui.device.library.snapshot.tracks, timeout=30)
                         show_err.assert_not_called()
                         show_warn.assert_not_called()
 

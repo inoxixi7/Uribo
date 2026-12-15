@@ -12,7 +12,7 @@ from urllib.error import URLError
 
 from PIL import Image
 
-from test_classicdrop import ROOT, mock_device
+from test_classicdrop import confirm_sheets, mock_device, ROOT
 from test_formats_playlists import write_wave
 from test_native_covers import ART_DB
 
@@ -293,6 +293,11 @@ class OnlineCoverStorageTests(unittest.TestCase):
 
 
 class OnlineCoverUITests(unittest.TestCase):
+    def setUp(self):
+        sheets = confirm_sheets(app)  # 下一步 in the preview returns to the sheet: answer it with 开始传输
+        sheets.start()
+        self.addCleanup(sheets.stop)
+
     def make_window(self):
         window = app.TkinterDnD.Tk()
         def cleanup():
@@ -347,6 +352,7 @@ class OnlineCoverUITests(unittest.TestCase):
 
             window = self.make_window()
             ui = app.App(window)
+            ui.device = mock_device(site / "iPod")  # 逐首检查… is on the way to an iPod
             window.geometry("900x560+28000+28000")
             window.update()
 

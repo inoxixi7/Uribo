@@ -11,7 +11,7 @@ from unittest.mock import patch
 
 from imageio_ffmpeg import get_ffmpeg_exe
 
-from test_classicdrop import FIXTURES, ROOT, mock_device
+from test_classicdrop import confirm_sheets, mock_device, FIXTURES, ROOT
 
 sys.path.insert(0, str(ROOT))
 import app
@@ -218,6 +218,11 @@ class ChunkedPlaybackTests(unittest.TestCase):
 
 
 class PlaybackAndSubtitlePreviewUITests(unittest.TestCase):
+    def setUp(self):
+        sheets = confirm_sheets(app)  # 下一步 in the preview returns to the sheet: answer it with 开始传输
+        sheets.start()
+        self.addCleanup(sheets.stop)
+
     def make_window(self):
         window = app.TkinterDnD.Tk()
         def cleanup():

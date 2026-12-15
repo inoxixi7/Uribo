@@ -168,11 +168,12 @@ class BrowseTests(unittest.TestCase):
         self.window.update()
         self.assertEqual((ui.group_pane.winfo_ismapped(), ui.flow.winfo_ismapped()), (0, 1))
         self.assertEqual((ui.group, ui.album, self.titles(), ui.counter["text"]), (None, "乙", ["一", "二", "三"], "3 首"))
-        ui.set_browse("album")
-        ui.view = "queue"
+        ui.view = "photos"  # no albums to look at there: neither the segments nor the strip
         ui.render()
         self.window.update()
         self.assertFalse(ui.segments.winfo_ismapped() or ui.flow.winfo_ismapped())
+        ui.view = "library"
+        ui.set_browse("album")
 
     def test_playlist_reordering_waits_for_the_whole_list(self):
         ui = self.ui
@@ -405,11 +406,6 @@ class BrowseTests(unittest.TestCase):
         ui.set_browse("artist")
         self.pick("歌手甲")
         self.assertEqual((self.titles(), numbers()), (["一", "二"], ["1-2", "2-1"]))
-        ui.view = "queue"
-        ui.render()
-        # The queue is never numbered: its tick column comes first, then the title.
-        self.assertEqual((ui.tree.heading("0", "text"), ui.tree.heading("1", "text")), (app.CHECK_COLUMN, "歌名"))
-        ui.view = "library"
         ui.set_browse("all")
         self.assertEqual((ui.tree.heading("0", "text"), self.titles()), ("歌名", ["一", "二", "三"]))
 

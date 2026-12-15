@@ -105,9 +105,6 @@ class ListeningTests(unittest.TestCase):
             ui.set_browse("album")
             self.assertEqual([ui.tree.heading(c, "text") for c in ui.tree["columns"]], ["#", "歌名", "艺人", "评级", "播放", "时长"])
             self.assertIn(("★★★★★", "3"), rows())
-            ui.view = "queue"
-            ui.render()
-            self.assertNotIn("评级", [ui.tree.heading(c, "text") for c in ui.tree["columns"]])
 
 
 class RatingTests(ListeningTests):

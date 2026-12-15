@@ -18,7 +18,7 @@ if not getattr(sys, "frozen", False):
 
 from PIL import Image, ImageTk
 from tkinterdnd2 import TkinterDnD  # noqa: F401  (the tests create their windows through app.TkinterDnD)
-from audio_convert import DEFAULT_LOSSLESS_MODE, LABELS, LOSSLESS_MODES
+from audio_convert import DEFAULT_LOSSLESS_MODE, LOSSLESS_MODES
 from cover_dialog import BatchCoverDialog, CoverSearchDialog
 from coverflow import CoverFlow
 from device_identity import describe
@@ -30,8 +30,7 @@ import dialogs
 from duplicates import DEFAULT_DUPLICATE_MODE, DUPLICATE_MODES, DuplicateResolutionDialog, find_duplicates
 import encoders
 import mac_update
-from import_dialog import (ALL_MEDIA_TYPES, AUDIO_TYPES, ImportDialog, MEDIA_KIND_NAMES, NewPlaylist, fit_audio,
-                           playlist_targets)
+from import_dialog import (ALL_MEDIA_TYPES, AUDIO_TYPES, ImportDialog, MEDIA_KIND_NAMES, NewPlaylist, playlist_targets)
 from media_player import AudioPlayer, ChunkedPlayback, VideoPreviewDialog, format_clock
 import native_photos
 from online_covers import AlbumTarget, normalize_region
@@ -41,6 +40,9 @@ from playlist_files import PLAYLIST_TYPES, is_playlist_file, read_playlist, uniq
 from podcast_dialog import PodcastFeedDialog
 from ratings import RatingMixin
 from settings_dialog import SettingsDialog
+from selection_bar import SelectionBar
+from send_sheet import (DEFAULT_FORMAT, DEFAULT_SEND_CONFIRM, DUPLICATE_CHOICES, FORMATS, SEND_CONFIRM, Plan as SendPlan,
+                        SendSheet, apply_format, has_lossless)
 from sidebar import Sidebar
 from music_import import scan_inputs
 from transfer_panel import TransferPanel
@@ -122,9 +124,6 @@ def _media_batch_kind(songs):
     return "music"
 
 
-# How a batch of each kind is counted and named in messages.
-# The queue's first column: ticked items go to the iPod with 传入 iPod, unticked ones stay in the queue.
-CHECK_COLUMN, CHECK_ON, CHECK_OFF = "✓", "☑", "☐"
 # 专辑 / 艺人 / 歌曲 at the top of a page, and the browsing mode each means on this computer and on the iPod.
 LOCAL_SEGMENTS = {"album": "albums", "artist": "artists", "song": "songs"}
 DEVICE_SEGMENTS = {"album": "album", "artist": "artist", "song": "all"}
@@ -214,6 +213,10 @@ class App(RatingMixin):
                               else device_backup.DEFAULT_LAYOUT)
         # How this computer's music is looked at (专辑 / 艺人 / 歌曲), kept between runs like the iPod's.
         self.local_browse = saved.get("local_browse") if saved.get("local_browse") in LOCAL_BROWSE else "albums"
+        # The 传到 iPod sheet: shown each time, or skipped once 以后直接按这些设置传 was ticked (settings undo it).
+        self.send_confirm = saved.get("send_confirm") if saved.get("send_confirm") in SEND_CONFIRM else DEFAULT_SEND_CONFIRM
+        self.send_format = (saved.get("send_format") if saved.get("send_format") in FORMATS
+                            else "cd" if lossless_mode == "cd" else DEFAULT_FORMAT)
         if temp_dir:
             try:
                 space.apply_temp_folder(temp_dir)
@@ -235,10 +238,11 @@ class App(RatingMixin):
             cleanup_video_cache()
         self.device = None
         self.photo_lib = None
-        self.pending = {}
-        self.unchecked = set()  # pending keys the user unticked: kept in the queue, left out of 传入 iPod
-        self.queue_target = None
-        self.target_keys = [None]
+        self.pending = {}  # the batch being sent: what is left of it when a transfer stops part way
+        self.queue_target = None  # the iPod playlist that batch also goes into
+        self.send_later = []  # (paths, target, order, title) sent while a transfer ran: they follow it
+        self.sheet = None  # the 传到 iPod sheet while it is open
+        self.target_keys = [None]  # the iPod playlists songs can be added to
         self.playlist_orders = {}  # casefolded new playlist name -> local files in the order to keep
         self.view = "library"
         self.browse = browse
@@ -341,24 +345,6 @@ class App(RatingMixin):
         self.play_button.grid(row=0, column=2, padx=px(8, 0))
         self.actions = ttk.Button(tools, text=tr("选中项操作 ▾"), command=self.action_menu)
         self.actions.grid(row=0, column=3, padx=px(6, 0))
-        self.queue_bar = tk.Frame(tools, bg=theme.SURFACE)
-        self.queue_bar.grid(row=0, column=0, sticky="ew")
-        # When the window is narrow the 传入位置 box gives up room first, then its label goes; the buttons on
-        # either side always keep their full width (packed in a row, the last one used to shrink to nothing).
-        self.preview_button = ttk.Button(self.queue_bar, text=tr("预览与编辑"), command=self.edit_pending)
-        self.preview_button.grid(row=0, column=0)
-        self.target_label = tk.Label(self.queue_bar, text=tr("传入位置"), bg=theme.SURFACE, fg=theme.MUTED)
-        self.target_label.grid(row=0, column=1, padx=px(12, 5))
-        self.target = ttk.Combobox(self.queue_bar, state="readonly", width=19)
-        self.target.grid(row=0, column=2, sticky="ew")
-        self.target.bind("<<ComboboxSelected>>", self.choose_target)
-        self.queue_new_list = ttk.Button(self.queue_bar, text=tr("新建歌单"), command=lambda: self.edit_pending(new_playlist=True))
-        self.queue_new_list.grid(row=0, column=3, padx=px(5))
-        # The empty last column takes nearly all spare room, so the box keeps its size in a wide window and is
-        # the only thing that shrinks in a narrow one.
-        self.queue_bar.columnconfigure(2, weight=1, minsize=px(118))
-        self.queue_bar.columnconfigure(4, weight=1000)
-        self.queue_bar.bind("<Configure>", self._fit_queue_bar)
         self.list_bar = tk.Frame(tools, bg=theme.SURFACE)
         self.list_bar.grid(row=0, column=0, sticky="w")
         for label, func in ((tr("上移"), lambda: self.manage_list("up")), (tr("下移"), lambda: self.manage_list("down")),
@@ -386,8 +372,9 @@ class App(RatingMixin):
         self.photo_panel.grid_remove()
         self.local_panel = LocalLibraryPanel(
             body, px, store=Path(self.settings).with_name(LOCAL_LIBRARY.name) if self.settings else None,
-            on_send=self.send_from_local, on_queue=self.add_files, on_status=self.status.set,
-            on_changed=lambda: self.render(keep_view=True))
+            on_send=self.send_from_local, on_status=self.status.set,
+            on_changed=lambda: self.render(keep_view=True), on_selection=self._show_selection,
+            on_play=self.play_file)
         self.local_panel.mode = self.local_browse
         self.local_panel.grid(row=1, rowspan=2, sticky="nsew")
         self.local_panel.grid_remove()
@@ -437,7 +424,7 @@ class App(RatingMixin):
             self.tree.bind("<Control-Button-1>", self.context_click)
         else:
             self.tree.bind("<Button-3>", self.context_click)
-        self.tree.bind("<Double-1>", lambda _: self.edit_pending() if self.view == "queue" else self.edit_tags())
+        self.tree.bind("<Double-1>", lambda _: self.edit_tags())
         self.tree.bind(f"<{MOD}-a>", self.select_all)
         self.tree.bind("<Delete>", self.delete_key)
         self.tree.bind("<space>", self._space_play)
@@ -445,7 +432,7 @@ class App(RatingMixin):
         theme.cell_tips(self.tree, px)
         w.bind(f"<{MOD}-f>", lambda _: self.find.focus_set())
         w.bind(f"<{MOD}-o>", lambda _: self.pick_files())
-        w.bind(f"<{MOD}-Return>", lambda _: self.send())
+        w.bind(f"<{MOD}-Return>", lambda _: self.local_panel.send_selected() if self.view == "local" else None)
         w.bind("<F5>", lambda _: self.refresh())
         w.bind("<F2>", lambda _: self.change_device_name())
         w.bind(f"<{MOD}-comma>", lambda _: self.open_settings())
@@ -478,24 +465,11 @@ class App(RatingMixin):
                                             on_failures=self._show_transfer_failures)
         self.transfer_panel.grid(row=4, sticky="ew", pady=px(8, 0))
         self.transfer_panel.grid_remove()
-        self.foot = foot = tk.Frame(body, bg=theme.SURFACE)  # adding to the iPod: shown on the iPod's pages only
-        foot.grid(row=5, sticky="ew", pady=px(12, 0))
-        # The foot of the iPod's pages, as on the device page in iTunes: what can be added, how the iPod is
-        # filled (audio, video, other, free), and the one main action.
-        self.add_button = ttk.Button(foot, text=tr("添加 ▾"), command=self.add_menu)
-        self.add_button.pack(side="left", anchor="n")
-        self.send_button = ttk.Button(foot, style="Accent.TButton", command=self.send)
-        self.send_button.pack(side="right", anchor="n")
-        self.storage = tk.Frame(foot, bg=theme.SURFACE)
-        self.storage.pack(side="left", fill="x", expand=True, padx=px(18, 18), pady=px(4, 0))
-        self.storage_bar = tk.Label(self.storage, bg=theme.SURFACE, bd=0, anchor="w")
-        self.storage_bar.pack(fill="x")
-        self.storage_legend = tk.Frame(self.storage, bg=theme.SURFACE)
-        self.storage_legend.pack(anchor="w", pady=px(5, 0))
+        # The bar of actions on a selection, at the foot of the page while something is selected.
+        self.selection_bar = SelectionBar(body, px, background=theme.SURFACE, on_clear=self._clear_selection)
+        self.selection_bar.grid(row=5, sticky="ew", pady=px(12, 0))
+        self.selection_bar.grid_remove()
         self.storage_parts = None
-        for event in ("<Configure>", "<Map>"):
-            self.storage.bind(event, lambda _: self._paint_storage(), add="+")
-        self.progress = ttk.Progressbar(foot, mode="indeterminate", length=px(180))
         statusbar = tk.Frame(w, bg=theme.BAR)
         statusbar.grid(row=1, columnspan=2, sticky="ew")
         note = self.rating_note = tk.Frame(statusbar, bg=theme.BAR)
@@ -504,10 +478,13 @@ class App(RatingMixin):
         undo = theme.link(tk.Label(note, text=tr("撤销"), bg=theme.BAR, fg=theme.BLUE, font=(theme.FONT, 9)))
         undo.pack(side="left", padx=px(6, 0))
         undo.bind("<Button-1>", lambda _: self._undo_ratings())
-        tk.Label(statusbar, textvariable=self.status, bg=theme.BAR, fg=theme.MUTED, anchor="w",
-                 padx=px(16), pady=px(6), font=(theme.FONT, 9)).pack(side="left", fill="x", expand=True)
         links = tk.Frame(statusbar, bg=theme.BAR)
         links.pack(side="right", padx=px(0, 14))
+        # Short work (reading files, checking the iPod) shows here; a transfer has its own panel.
+        self.progress = ttk.Progressbar(statusbar, mode="indeterminate", length=px(140))
+        self.progress_side = {"side": "right", "padx": px(0, 10)}
+        tk.Label(statusbar, textvariable=self.status, bg=theme.BAR, fg=theme.MUTED, anchor="w",
+                 padx=px(16), pady=px(6), font=(theme.FONT, 9)).pack(side="left", fill="x", expand=True)
         def link(text, action):
             label = tk.Label(links, text=text, bg=theme.BAR, fg=theme.MUTED, font=(theme.FONT, 9))
             label.bind("<Button-1>", lambda _: action())
@@ -594,7 +571,7 @@ class App(RatingMixin):
 
     def _show_progress(self):
         self.progress_after = None
-        self.progress.pack(side="right", padx=self.px(0, 14))
+        self.progress.pack(**self.progress_side)
         if str(self.progress["mode"]) == "indeterminate":
             if float(self.progress["maximum"]) != 100:
                 self.progress.configure(maximum=100, value=0)
@@ -678,29 +655,11 @@ class App(RatingMixin):
         can_eject = bool(self.device and self.device.usb_instance and not self.busy)
         self.eject_button.configure(state="normal" if can_eject else "disabled")
         self.transfer_panel.set_eject_state(can_eject)
-        chosen = len(self.pending) - len(self.unchecked & set(self.pending))
-        allowed = writable and chosen
-        # Photos go to the iPod as soon as they are added; 传入 iPod is only for the queue, so it is hidden there.
-        if self.view in ("photos", "local"):
-            self.send_button.pack_forget()
-        elif not self.send_button.winfo_manager():
-            self.send_button.pack(side="right", **({"before": self.progress} if self.progress.winfo_manager() else {}))
-        self.send_button.configure(text=tr("传入 iPod  ({chosen})", chosen=chosen) if self.pending else tr("传入 iPod"),
-                                   state="normal" if allowed else "disabled")
-        self.add_button.configure(state="disabled" if self.busy else "normal")
-        self.preview_button.configure(state="normal" if self.pending and not self.busy else "disabled")
-        self.queue_new_list.configure(state="normal" if self.pending and not self.busy else "disabled")
-        self.target.configure(state="readonly" if not self.busy and len(self.target_keys) > 1 else "disabled")
         selected = bool(self.tree.selection())
         self.add_to_list.configure(state="normal" if writable and selected else "disabled")
         sel_items = self.selected() if self.view != "photos" else []
         first_sel = sel_items[0] if sel_items else None
-        sel_is_video = bool(
-            first_sel is not None and (
-                (self.view == "queue" and first_sel in self.pending and self.pending[first_sel].is_video)
-                or (self.view != "queue" and is_video(first_sel))
-            )
-        )
+        sel_is_video = bool(first_sel is not None and is_video(first_sel))
         self.play_button.configure(
             text=tr("▶ 试看") if sel_is_video else tr("▶ 试听"),
             state="normal" if (not self.busy and bool(sel_items)) else "disabled",
@@ -709,10 +668,7 @@ class App(RatingMixin):
             # Reordering works on the whole playlist, so it waits until the album or artist filter is cleared.
             button.configure(state="normal" if writable and (i >= 3 or selected) and (i >= 2 or self.browse == "all")
                              else "disabled")
-
-    def choose_target(self, _):
-        index = self.target.current()
-        self.queue_target = self.target_keys[index] if index >= 0 else None
+        self._show_selection()
 
     def refresh(self, after=None):
         self._flush_ratings(lambda: self._refresh(after))
@@ -1049,7 +1005,8 @@ class App(RatingMixin):
                                 "language": self.language,
                                 "backup_folder": self.backup_folder, "backup_layout": self.backup_layout,
                                 "confirmed_unverified": sorted(self.confirmed_unverified),
-                                "local_browse": self.local_browse}),
+                                "local_browse": self.local_browse, "send_confirm": self.send_confirm,
+                                "send_format": self.send_format}),
                     encoding="utf8")
             except OSError:
                 pass
@@ -1101,6 +1058,12 @@ class App(RatingMixin):
         self._remember()
         if not from_dialog:
             self.status.set(tr("重复歌曲处理已设为：{value}。", value=tr(DUPLICATE_MODES[mode])))
+
+    def set_send_confirm(self, value, *, from_dialog=False):
+        if value == self.send_confirm or value not in SEND_CONFIRM or self.busy:
+            return
+        self.send_confirm = value
+        self._remember()
 
     def set_lyrics_mode(self, mode, *, from_dialog=False):
         if mode == self.lyrics_mode or mode not in LYRICS_MODES or self.busy or (not from_dialog and _disabled(self.window)):
@@ -1452,13 +1415,8 @@ class App(RatingMixin):
         photo_count = len(self.photo_lib.photos) if (dev and self.photo_lib) else 0
         show_photos = bool(dev and (getattr(dev, "supports_photos", False) or photo_count))
         raw_lists = list(snap.playlists) if snap else []
+        self.target_keys = [key for key, _ in playlist_targets(snap if dev and dev.writable else None)]
         lists = [p for p in raw_lists if not (show_podcasts and p.system_managed and p.kind == PlaylistKind.PLAYLIST and "podcast" in (p.name or "").lower())]
-        targets = playlist_targets(snap if dev and dev.writable else None, self.queue_target)
-        self.target_keys = [key for key, _ in targets]
-        self.target.configure(values=[label for _, label in targets])
-        if snap and self.queue_target not in self.target_keys:
-            self.queue_target = None
-        self.target.current(self.target_keys.index(self.queue_target) if self.queue_target in self.target_keys else 0)
         fixed_items = [("library", tr("音乐"), len(music_tracks) or "")]
         if show_audiobooks:
             fixed_items.append(("audiobooks", tr("有声书"), len(audiobook_tracks) or ""))
@@ -1468,15 +1426,10 @@ class App(RatingMixin):
             fixed_items.append(("videos", tr("视频"), len(video_tracks) or ""))
         if show_photos:
             fixed_items.append(("photos", tr("照片"), photo_count or ""))
-        qkind = _media_batch_kind(self.pending.values())
-        if self.pending or self.view == "queue":  # until the queue goes: shown only while something waits in it
-            queue_nav_label = tr("待传列表") if qkind != "music" else tr("待传歌曲")
-            fixed_items.append(("queue", queue_nav_label, len(self.pending) or ""))
         self.keys = [k for k, _, _ in fixed_items] + [p.playlist_id for p in lists]
         if not keep_view and self.view not in self.keys and self.view != "local" and (snap or not self.busy):
             self.view = "library"
         self._show_sidebar(dev, snap, player, usage, fixed_items, lists, music_tracks)
-        queue_view = self.view == "queue"
         audiobook_view = self.view == "audiobooks"
         podcast_view = self.view == "podcasts"
         video_view = self.view == "videos"
@@ -1486,7 +1439,6 @@ class App(RatingMixin):
             self.media_tools.grid_remove()
             self.media_content.grid_remove()
             self.photo_panel.grid_remove()
-            self.foot.grid_remove()
             shown = self.local_panel.winfo_ismapped()
             self.local_panel.grid()
             self.rows = {}
@@ -1507,7 +1459,6 @@ class App(RatingMixin):
             self._buttons()
             return
         self.local_panel.grid_remove()
-        self.foot.grid()
         self._search_hint(tr("搜索 iPod"))
         if photo_view:
             self.media_tools.grid_remove()
@@ -1524,25 +1475,15 @@ class App(RatingMixin):
         self.media_tools.grid()
         self.media_content.grid()
         playlist = next((p for p in lists if p.playlist_id == self.view), None)
-        for bar in (self.queue_bar, self.list_bar, self.add_to_list):
+        for bar in (self.list_bar, self.add_to_list):
             bar.grid_remove()
-        if queue_view:
-            self.queue_bar.grid()
-        elif playlist and editable_playlist(playlist):
+        if playlist and editable_playlist(playlist):
             self.list_bar.grid()
         elif snap:
             self.add_to_list.grid()
         # One album at a time is listed in track order, with the track number in front.
-        numbered = bool(snap) and not queue_view and not video_view and self.browse != "all"
-        if queue_view:
-            columns = {
-                "video": (("视频标题", 210), ("作者", 130), ("专辑/剧集", 140), ("传输格式", 160)),
-                "podcast": (("单集标题", 210), ("主播", 130), ("播客节目", 140), ("传输格式", 160)),
-                "audiobook": (("章节标题", 210), ("作者", 130), ("书名", 140), ("传输格式", 160)),
-                "mixed": (("标题", 210), ("作者/艺人", 130), ("专辑/书名/节目", 140), ("传输格式", 160)),
-            }.get(qkind, (("歌名", 210), ("艺人", 130), ("专辑", 140), ("传输格式", 160)))
-            columns = ((CHECK_COLUMN, 40), *columns)
-        elif audiobook_view:
+        numbered = bool(snap) and not video_view and self.browse != "all"
+        if audiobook_view:
             columns = (("章节标题", 230), ("作者", 130), ("书名", 155), ("评级", 84), ("播放", 46), ("时长", 60))
         elif podcast_view:
             columns = (("单集标题", 230), ("主播", 130), ("播客节目", 155), ("评级", 84), ("播放", 46), ("时长", 60))
@@ -1558,12 +1499,10 @@ class App(RatingMixin):
             self.columns_shown = columns
             self.tree.configure(columns=tuple(str(i) for i in range(len(columns))))
             for i, (name, width) in enumerate(columns):
-                side = "center" if name in ("#", "播放", CHECK_COLUMN) else "w"
+                side = "center" if name in ("#", "播放") else "w"
                 self.tree.heading(str(i), text=tr(name), anchor=side)
-                self.tree.column(str(i), width=self.px(width), minwidth=self.px(136 if name == "传输格式" else 40),
-                                 stretch=name not in ("时长", "#", "评级", "播放", CHECK_COLUMN), anchor=side)
-            if columns and columns[0][0] == CHECK_COLUMN:
-                self.tree.column("0", minwidth=self.px(36))
+                self.tree.column(str(i), width=self.px(width), minwidth=self.px(40),
+                                 stretch=name not in ("时长", "#", "评级", "播放"), anchor=side)
         self.tree.delete(*self.tree.get_children())
         self.empty.place_forget()
         query = self.search.get().strip().casefold()
@@ -1575,50 +1514,38 @@ class App(RatingMixin):
             if MediaType.MUSIC_VIDEO in track.media_types:
                 return tr("音乐视频")
             return tr("电影")
-        if queue_view:
-            heading = {"video": tr("待传视频"), "podcast": tr("待传播客"), "audiobook": tr("待传有声书"), "mixed": tr("待传列表")}.get(qkind, tr("待传歌曲"))
-            self.unchecked &= set(self.pending)
-            data = [
-                (p, (CHECK_OFF if p in self.unchecked else CHECK_ON, song.title, song.artist, song.album,
-                     (f"{tr(MEDIA_KIND_NAMES.get(song.media_kind, song.media_kind))} · {tr(LABELS[song.mode])}"
-                      if song.media_kind != "music" else tr(LABELS[song.mode]))), None)
-                for p, song in self.pending.items()
-            ]
+        heading = playlist.name if playlist else tr(DEVICE_TITLES.get(self.view, DEVICE_TITLES["library"]))
+        tracks = all_tracks
+        if playlist:
+            by_id = {t.track_id: t for t in tracks}
+            ordered = ((by_id[e.track_id], e.entry_id) for e in playlist.entries if e.track_id in by_id)
+        elif audiobook_view:
+            ordered = ((t, None) for t in audiobook_tracks)
+        elif podcast_view:
+            ordered = ((t, None) for t in sorted(podcast_tracks, key=lambda x: -(x.metadata.release_date or x.metadata.date_added or 0)))
+        elif video_view:
+            ordered = ((t, None) for t in video_tracks)
         else:
-            heading = playlist.name if playlist else tr(DEVICE_TITLES.get(self.view, DEVICE_TITLES["library"]))
-            tracks = all_tracks
-            if playlist:
-                by_id = {t.track_id: t for t in tracks}
-                ordered = ((by_id[e.track_id], e.entry_id) for e in playlist.entries if e.track_id in by_id)
-            elif audiobook_view:
-                ordered = ((t, None) for t in audiobook_tracks)
-            elif podcast_view:
-                ordered = ((t, None) for t in sorted(podcast_tracks, key=lambda x: -(x.metadata.release_date or x.metadata.date_added or 0)))
-            elif video_view:
-                ordered = ((t, None) for t in video_tracks)
-            else:
-                ordered = ((t, None) for t in music_tracks)
-            def heard(track):
-                plays = self.listening.get(track.track_id, (track.rating, track.play_count))[1]
-                return self._rating_text(self._rating(track)), plays or ""
-            if video_view:
-                data = [(t, (t.title, t.artist, _video_label(t), t.show or t.album, heard(t)[1],
-                             f"{t.length_ms // 60000}:{t.length_ms // 1000 % 60:02}"), entry)
-                        for t, entry in ordered]
-            else:
-                data = [(t, (tr("{title} [视频播客]", title=t.title) if podcast_view and is_video(t) else t.title,
-                             t.artist, t.album, *heard(t), f"{t.length_ms // 60000}:{t.length_ms // 1000 % 60:02}"), entry)
-                        for t, entry in ordered]
+            ordered = ((t, None) for t in music_tracks)
+        def heard(track):
+            plays = self.listening.get(track.track_id, (track.rating, track.play_count))[1]
+            return self._rating_text(self._rating(track)), plays or ""
+        if video_view:
+            data = [(t, (t.title, t.artist, _video_label(t), t.show or t.album, heard(t)[1],
+                         f"{t.length_ms // 60000}:{t.length_ms // 1000 % 60:02}"), entry)
+                    for t, entry in ordered]
+        else:
+            data = [(t, (tr("{title} [视频播客]", title=t.title) if podcast_view and is_video(t) else t.title,
+                         t.artist, t.album, *heard(t), f"{t.length_ms // 60000}:{t.length_ms // 1000 % 60:02}"), entry)
+                    for t, entry in ordered]
         self.heading.configure(text=heading)
         count = len(data)
         if query:
             # Text and the last column only: a digit typed into the search should not match play counts.
-            text = slice(1, 4) if queue_view else slice(0, 3)
-            data = [row for row in data if any(query in str(x).casefold() for x in row[1][text] + row[1][-1:])
-                    or (queue_view and query in str(row[0]).casefold())]
-        browsing = bool(snap) and not queue_view
+            data = [row for row in data if any(query in str(x).casefold() for x in row[1][0:3] + row[1][-1:])]
+        browsing = bool(snap)
         # Counted before one album is picked out: the title row gives the whole page, 96 张专辑 · 1,204 首.
-        albums_listed = len({row[0].album.strip() for row in data if not queue_view and row[0].album.strip()})
+        albums_listed = len({row[0].album.strip() for row in data if row[0].album.strip()})
         matched = len(data)
         if browsing and not video_view:
             self._show_segments(self.view if self.view in SEGMENT_LABELS else "library",
@@ -1658,20 +1585,13 @@ class App(RatingMixin):
             # The chosen artist and album are kept, so that they are still in front once a reload has finished.
             self.group_pane.grid_remove()
             self.flow.grid_remove()
-        if queue_view:
-            unit = {"video": tr("部视频", n=count), "podcast": tr("期播客", n=count), "audiobook": tr("条有声书", n=count),
-                    "mixed": tr("项", n=count)}.get(qkind, tr("首", n=count))
-        else:
-            unit = (tr("条", n=count) if audiobook_view else tr("期", n=count) if podcast_view
-                    else tr("部", n=count) if video_view else tr("首", n=count))
+        unit = (tr("条", n=count) if audiobook_view else tr("期", n=count) if podcast_view
+                else tr("部", n=count) if video_view else tr("首", n=count))
         counted = f"{len(data):,} / {count:,} {unit}" if len(data) != count else f"{count:,} {unit}"
         if browsing and not video_view and self.browse == "album" and not playlist and not podcast_view \
                 and not audiobook_view:
             songs = f"{matched:,} / {count:,} {unit}" if matched != count else f"{count:,} {unit}"
             counted = tr("{n} 张专辑", n=f"{albums_listed:,}") + " · " + songs
-        self._counter_base = counted  # without the ticked count, which follows the ticks
-        if queue_view and self.unchecked:
-            counted += tr("，已勾选 {value}", value=count - len(self.unchecked))
         self.counter.configure(text=counted)
         self.rows = {str(i): (record, entry) for i, (record, _, entry) in enumerate(data)}
         def fill(start):
@@ -1684,7 +1604,7 @@ class App(RatingMixin):
                 self.window.after_idle(lambda: fill(end))
         fill(0)
         if not data:
-            empty = (tr("没有匹配的条目") if query else tr("把音乐、有声书、播客或视频文件拖到这里") if queue_view else
+            empty = (tr("没有匹配的条目") if query else
                      tr("这里还没有有声书\n可点下方「播客与有声书」下载 LibriVox 公版有声书，或直接拖入 M4B、MP3 等音频") if audiobook_view else
                      tr("这里还没有播客\n可点下方「播客与有声书」搜索并下载，或直接拖入音频") if podcast_view else
                      tr("这里还没有视频\n可直接把 MP4 / MKV / MOV 视频拖到这里") if video_view else
@@ -1701,11 +1621,15 @@ class App(RatingMixin):
         return "break"
 
     def pick_files(self):
-        if not self.busy:
-            allow_video = getattr(self.device, "supports_video", False) if self.device else True
-            types = tr_types(ALL_MEDIA_TYPES if allow_video else AUDIO_TYPES)
-            title = tr("选择音乐、有声书、播客或视频文件") if allow_video else tr("选择音乐、有声书或播客文件")
-            self.add_files(filedialog.askopenfilenames(parent=self.window, title=title, filetypes=types))
+        """添加文件… in the iPod's ⋯ menu: chosen files go to the iPod through the sheet."""
+        if self.busy or _disabled(self.window):
+            return
+        allow_video = getattr(self.device, "supports_video", False) if self.device else True
+        types = tr_types(ALL_MEDIA_TYPES if allow_video else AUDIO_TYPES)
+        title = tr("选择音乐、有声书、播客或视频文件") if allow_video else tr("选择音乐、有声书或播客文件")
+        paths = filedialog.askopenfilenames(parent=self.window, title=title, filetypes=types)
+        if paths:
+            self.send_paths(paths)
 
     def pick_playlist_file(self):
         if self.busy or _disabled(self.window):
@@ -1716,19 +1640,19 @@ class App(RatingMixin):
             self.import_playlist_file(path)
 
     def send_from_local(self, name, paths):
-        """本机音乐库 → iPod: a playlist keeps its name and order; loose songs go to the import preview."""
-        if self.busy or _disabled(self.window):
+        """传到 iPod from the music library: a playlist keeps its name and order; loose songs go as they are."""
+        if _disabled(self.window):
             return
         present = [Path(p) for p in paths if Path(p).is_file()]
         missing = tuple(p for p in paths if not Path(p).is_file())
         if name is None:
             if present:
-                self.send_direct(list(dict.fromkeys(present)))
+                self.send_paths(list(dict.fromkeys(present)))
             return
-        self.send_local_playlist(name, present, missing=missing, direct=True)
+        self.send_local_playlist(name, present, missing=missing)
 
     def import_playlist_file(self, path):
-        """Read an M3U / M3U8 / PLS file and open its songs in the import preview as one new playlist."""
+        """An M3U / M3U8 / PLS file dropped or chosen: its songs go to the iPod as one new playlist."""
         try:
             playlist = read_playlist(path)
         except (OSError, ValueError) as exc:
@@ -1736,9 +1660,8 @@ class App(RatingMixin):
             return
         self.send_local_playlist(playlist.name, playlist.entries, missing=playlist.missing)
 
-    def send_local_playlist(self, name, entries, *, missing=(), direct=False):
-        """Send entries (local files, in order) to a new iPod playlist: through the import preview, or with
-        direct straight away (from the music library, whose files are already tagged)."""
+    def send_local_playlist(self, name, entries, *, missing=()):
+        """Send entries (local files, in order) to a new iPod playlist named after name."""
         entries = tuple(Path(e) for e in entries)
         if missing:
             shown = "\n".join(f"· {m}" for m in missing[:8])
@@ -1755,51 +1678,203 @@ class App(RatingMixin):
             self.status.set(tr("歌单「{name}」是空的。", name=name))
             return
         taken = [p.name or "" for p in self.device.library.snapshot.playlists] if self.device else []
-        taken += [t.name for t in (self.queue_target,) if isinstance(t, NewPlaylist)]
         target = NewPlaylist(unique_playlist_name(name, taken))
-        send = self.send_direct if direct else self.add_files
-        send(list(dict.fromkeys(entries)), target=target, order=entries)
+        self.send_paths(list(dict.fromkeys(entries)), target=target, order=entries,
+                        title=tr("把歌单「{name}」传到 iPod", name=name))
 
-    def send_direct(self, paths, *, target=None, order=None):
-        """传入 iPod from the music library: read the files and send them, without the import preview (their
-        tags are already right; 加入待传 is the way to check them first). The transfer panel follows it from the
-        first file read; whatever is left over (cancelled, failed) stays in 待传, as with any send."""
+    # --- 传到 iPod: every way of sending opens the same sheet ------------------------------------------
+
+    def _send_kind(self):
+        """What files sent from this page are, unless their tags say otherwise."""
+        return {"audiobooks": "audiobook", "podcasts": "podcast"}.get(self.view, "music")
+
+    def send_paths(self, paths, *, target=None, order=None, title=None):
+        """传到 iPod for files on this computer (the bar, a right click, a drop, 添加文件…): read them, check what
+        the iPod already has, then the sheet. While a transfer runs, the batch waits and follows it."""
+        paths = [Path(p) for p in paths]
+        if not paths or _disabled(self.window):
+            return
         dev = self.device
-        if self.busy or _disabled(self.window) or not paths:
+        if not dev or not dev.writable:
+            if dev:
+                self.explain_readonly()  # why it is read-only, and what to do about it
+            else:
+                messagebox.showinfo(tr("传到 iPod"), tr("先连接 iPod 才能传。"), parent=self.window)
             return
-        if not dev or not dev.writable:  # nothing to send to yet: queue them for when an iPod is connected
-            self.add_files(paths, target=target, order=order)
+        if self.busy:
+            self.send_later.append((paths, target, order, title))
+            self.status.set(tr("已排在当前传输后面：{value}。", value=_counted("music", len(paths))))
             return
-        if isinstance(target, NewPlaylist) and order:
-            self.playlist_orders[target.name.strip().casefold()] = tuple(order)
-        known, cancel = dict(self.pending), Event()
-        self._transfer_cancel = cancel
+        kind, allow_video = self._send_kind(), getattr(dev, "supports_video", False)
+        profile = getattr(dev, "video_profile", None)
+        cancel = Event()
 
         def read(report):
-            return scan_inputs(paths, known, report, cancel.is_set, default_kind="music", allow_video=False)
+            songs, errors = scan_inputs(paths, {}, report, cancel.is_set, default_kind=kind,
+                                        video_profile=profile, allow_video=allow_video)
+            return songs, errors
 
         def done(result):
             songs, errors = result
-            batch = {s.key: fit_audio(s, allow_alac=dev.supports_alac, lossless_mode=self.lossless_mode,
-                                      apply_default=s.key not in known)
-                     for s in songs if not s.is_video}
-            if cancel.is_set() or not batch:
-                text = (tr("已取消，设备没有改动。") if cancel.is_set()
-                        else tr("没有读到可以传入的音乐文件。") + ("\n" + "\n".join(errors[:3]) if errors else ""))
+            if not songs:
+                text = tr("没有读到可以传入的文件。") + ("\n" + "\n".join(errors[:3]) if errors else "")
                 self.status.set(text.splitlines()[0])
-                self.transfer_panel.finish(tr("已取消") if cancel.is_set() else tr("未能传入"), text, ok=False)
+                messagebox.showinfo(tr("传到 iPod"), text, parent=self.window)
                 return
             if errors:
                 diagnostics.log.warning("读取时跳过 %d 个文件：%s", len(errors), errors[:5])
-            self._finish_preview((), (batch, target, True), stay=True)
+            self.open_send_sheet({s.key: s for s in songs}, target=target, order=order, title=title,
+                                 skipped=len(errors))
 
-        self._work(tr("正在读取 {n} 个文件…", n=len(paths)), read, done, panel_title=tr("正在传入 iPod"))
+        self._work(tr("正在读取 {n} 个文件…", n=len(paths)), read, done)
+
+    def open_send_sheet(self, batch, *, target=None, order=None, title=None, skipped=0):
+        """The sheet for songs already read (ImportSongs by key): what the iPod has, the sizes, then the choices.
+        With 以后直接按这些设置传 chosen once, the batch goes straight away with the settings saved then."""
+        dev = self.device
+        if not batch or not dev or not dev.writable or self.busy:
+            return
+        if isinstance(target, NewPlaylist) and order:
+            self.playlist_orders[target.name.strip().casefold()] = tuple(order)
+        allow_alac = dev.supports_alac
+        if self.send_confirm == "direct":
+            fitted = {k: apply_format(s, self.send_format, allow_alac=allow_alac) for k, s in batch.items()}
+            self.pending, self.queue_target = dict(fitted), target
+            self.send(fitted)
+            return
+        songs = list(batch.values())
+        formats = tuple(FORMATS) if allow_alac and has_lossless(songs) else ()
+
+        def check(report):
+            matches = find_duplicates(dev, batch, report)
+            report(tr("正在估算大小…"))
+            sizes = {}
+            for fmt in formats or (self.send_format,):
+                total = 0
+                for song in songs:
+                    fitted = apply_format(song, fmt, allow_alac=allow_alac)
+                    total += space.item_size(fitted, fitted.mode, staged=fitted.mode != "copy",
+                                       video_profile=getattr(dev, "video_profile", None)).device
+                sizes[fmt] = total
+            # The room left as the sidebar's card counts it (the iPod's own figures when it gave them).
+            usage = self.usage
+            return matches, sizes, usage.free if usage else space.free_space(dev.root)
+
+        def show(result):
+            matches, sizes, free = result
+            kind = _media_batch_kind(songs)
+            snap = dev.library.snapshot
+            targets = [(None, tr("不加入"))]
+            targets += [(p.playlist_id, p.name) for p in snap.playlists if editable_playlist(p)]
+            if isinstance(target, NewPlaylist):
+                targets.append((target, tr("新建「{name}」", name=target.name)))
+            notes = (tr("另有 {n} 个文件读不出来，已略过。", n=skipped),) if skipped else ()
+            plan = SendPlan(title=title or tr("传到「{name}」", name=self._device_name(dev)),
+                            count_text=_counted(kind, len(songs)), sizes=sizes, free=free,
+                            duplicates=len(matches), formats=formats, targets=tuple(targets), target=target,
+                            notes=notes)
+            duplicate = self.duplicate_mode if self.duplicate_mode in DUPLICATE_CHOICES else "skip"
+            self.status.set(tr("确认后开始传输。"))
+            self.sheet = SendSheet(self.window, self.px, plan, duplicate=duplicate, fmt=self.send_format,
+                                   on_close=lambda chosen: self._sheet_closed(chosen, batch, matches, order))
+
+        self._work(tr("正在核对 iPod 上已有的歌曲…"), check, show)
+
+    def _sheet_closed(self, chosen, batch, matches, order):
+        self.sheet = None
+        if chosen is None:
+            self.status.set(tr("已取消，设备没有改动。"))
+            self._next_send()
+            return
+        action, choices = chosen
+        dev = self.device
+        if not dev or not dev.writable:
+            return
+        fitted = {k: apply_format(s, choices.format, allow_alac=dev.supports_alac) for k, s in batch.items()}
+        if action == "review":
+            self.add_files((), initial=list(fitted.values()), target=choices.target, order=order)
+            return
+        if choices.remember:
+            self.send_confirm, self.send_format = "direct", choices.format
+            if choices.format in LOSSLESS_MODES:
+                self.lossless_mode = choices.format
+            self.duplicate_mode = choices.duplicate  # not asked again either, about songs already there
+            self._remember()
+        decisions = {m.song_key: choices.duplicate for m in matches}
+        match_existing = {m.song_key: m.existing.track_id for m in matches}
+        self.pending, self.queue_target = dict(fitted), choices.target
+
+        def go():
+            if self._confirm_unverified_write(dev):
+                self._execute_send(dev, fitted, choices.target, decisions=decisions or None,
+                                   match_existing=match_existing or None)
+            else:
+                self._next_send()
+
+        self._flush_ratings(go)
+
+    def _next_send(self):
+        """Start the batch that waited for the transfer before it."""
+        if not self.send_later:
+            return
+        if self.busy or getattr(self, "sheet", None) is not None:
+            self.window.after(400, self._next_send)
+            return
+        paths, target, order, title = self.send_later.pop(0)
+        self.send_paths(paths, target=target, order=order, title=title)
+
+    def _device_name(self, dev):
+        return dev.library.snapshot.device_name or (dev.profile.name if dev.profile else "iPod")
+
+    def play_file(self, path, label):
+        """试听 a song on this computer."""
+        if not Path(path).is_file():
+            self.status.set(tr("找不到本地文件，无法试听/试看。"))
+            return
+        key = ("file", str(path))
+        if self._play_meta and self._play_meta.get("key") == key:
+            self.toggle_playback()
+            return
+        self._start_audio_playback(Path(path), label, key=key)
+
+    # --- the bar of actions on a selection --------------------------------------------------------------
+
+    def _show_selection(self):
+        """Show the bar while songs or albums on the library's pages are selected."""
+        if self.view != "local":
+            self.selection_bar.hide()
+            return
+        albums, paths = self.local_panel.selection()
+        if not paths:
+            self.selection_bar.hide()
+            return
+        dev = self.device
+        title = (tr("已选 {n} 张专辑（{m} 首）", n=albums, m=f"{len(paths):,}") if albums
+                 else tr("已选 {n} 首", n=f"{len(paths):,}"))
+        if not dev:
+            detail = tr("先连接 iPod 才能传")
+        elif not dev.writable:
+            detail = tr("这台 iPod 现在只读")
+        else:
+            detail = ""
+        can_send = bool(dev and dev.writable and not self.busy)
+        self.selection_bar.show(title, detail, (
+            (tr("传到 iPod"), self.local_panel.send_selected, True, can_send),
+            (tr("加入歌单 ▾"), lambda: self.local_panel.add_menu(self.selection_bar.buttons[tr("加入歌单 ▾")]),
+             False, True),
+            (tr("试听"), self.local_panel.play_selected, False, not self.busy),
+        ))
+
+    def _clear_selection(self):
+        if self.view == "local":
+            self.local_panel.clear_selection()
+        self.selection_bar.hide()
 
     def pick_folder(self):
-        if not self.busy:
+        if not self.busy and not _disabled(self.window):
             folder = filedialog.askdirectory(parent=self.window, title=tr("选择媒体文件夹（包含子文件夹）"), mustexist=True)
             if folder:
-                self.add_files([folder])
+                self.send_paths([folder])
 
     def open_podcast_rss(self):
         dev = self.device
@@ -1816,7 +1891,7 @@ class App(RatingMixin):
                     synced_books.add((t.album or "", t.title))
         PodcastFeedDialog(
             self.window,
-            on_ready=lambda songs: self.add_files((), initial=songs),
+            on_ready=lambda songs: self.open_send_sheet({s.key: s for s in songs}),
             allow_video=getattr(dev, "supports_video", False) if dev else True,
             video_profile=getattr(dev, "video_profile", None) if dev else None,
             synced_episodes=synced_episodes,
@@ -2004,50 +2079,40 @@ class App(RatingMixin):
         elif len(paths) == 1 and is_playlist_file(paths[0]):
             self.window.after(0, self.import_playlist_file, paths[0])
         else:
-            self.window.after(0, self.add_files, [p for p in paths if not is_playlist_file(p)])
+            self.window.after(0, self.send_paths, [p for p in paths if not is_playlist_file(p)])
         return "copy"
 
-    def edit_pending(self, *, new_playlist=False):
-        if self.busy or self.view != "queue" or not self.pending:
-            return
-        paths = self.pending if new_playlist else self.selected() or self.pending
-        self.add_files((), initial=[self.pending[p] for p in paths], new_playlist=new_playlist)
-
-    def add_files(self, paths, *, initial=(), new_playlist=False, target=None, order=None):
-        """Open the import preview. target preselects where the batch goes (a NewPlaylist names a new one);
-        order, the local files in playlist order, makes that new playlist keep this order on the iPod."""
-        if self.busy or _disabled(self.window) or not (paths or initial):
+    def add_files(self, paths, *, initial=(), target=None, order=None):
+        """逐首检查…: the import preview, for titles, covers and formats song by song. What it gives back
+        returns to the sheet. target preselects the iPod playlist; order keeps a new playlist in this order."""
+        dev = self.device
+        if self.busy or _disabled(self.window) or not (paths or initial) or not dev or not dev.writable:
             return
         if isinstance(target, NewPlaylist) and order:
             self.playlist_orders[target.name.strip().casefold()] = tuple(order)
         self.stop_playback()
-        dev = self.device
-        writable = dev and dev.writable
         system.WINDOWS and self.window.attributes("-disabled", True)
         try:
-            ImportDialog(self.window, on_close=lambda result: self._finish_preview(initial, result),
-                         paths=paths, initial=initial, known=self.pending,
-                         target=target if target is not None else self.queue_target, new_playlist=new_playlist,
-                         snapshot=dev.library.snapshot if dev else None,
-                         device_name=(dev.library.snapshot.device_name or (dev.profile.name if dev.profile else "iPod classic"))
-                         if writable else "",
-                         allow_alac=dev.supports_alac if dev else True,
+            ImportDialog(self.window, on_close=lambda result: self._finish_preview(initial, result, order=order),
+                         paths=paths, initial=initial, known={},
+                         target=target, review=True,
+                         snapshot=dev.library.snapshot,
+                         device_name=self._device_name(dev),
+                         allow_alac=dev.supports_alac,
                          cover_mode=self.cover_mode,
-                         supports_covers=dev.supports_covers if dev else True,
+                         supports_covers=dev.supports_covers,
                          lossless_mode=self.lossless_mode,
-                         allow_podcasts=getattr(dev, "supports_podcasts", True) if dev else True,
-                         allow_video=getattr(dev, "supports_video", False) if dev else True,
-                         video_profile=getattr(dev, "video_profile", None) if dev else None,
-                         default_kind=("audiobook" if self.view == "audiobooks"
-                                       else "podcast" if self.view == "podcasts"
-                                       else "music"),
+                         allow_podcasts=getattr(dev, "supports_podcasts", True),
+                         allow_video=getattr(dev, "supports_video", False),
+                         video_profile=getattr(dev, "video_profile", None),
+                         default_kind=self._send_kind(),
                          subtitle_font=self.subtitle_font,
                          subtitle_size=self.subtitle_size,
                          on_subtitle_style=lambda f, s: self.set_subtitle_style(f, s, from_dialog=True),
                          video_fit=self.video_fit,
                          on_video_fit=lambda mode: self.set_video_fit(mode, from_dialog=True),
                          lyrics_mode=self.lyrics_mode,
-                         supports_lyrics=getattr(dev, "supports_lyrics", True) if dev else True,
+                         supports_lyrics=getattr(dev, "supports_lyrics", True),
                          cover_region=self.cover_region,
                          on_cover_region=self.set_cover_region,
                          on_open_settings=lambda dialog: self.open_settings(import_dialog=dialog))
@@ -2055,110 +2120,35 @@ class App(RatingMixin):
             system.WINDOWS and self.window.attributes("-disabled", False)
             raise
 
-    def _prune_video_cache(self):
-        keep = [s.preconverted.path for s in self.pending.values() if getattr(s, "preconverted", None) is not None]
+    def _prune_video_cache(self, also=()):
+        """Delete preconverted videos nothing will send: neither pending nor also (a batch on its way to the sheet)."""
+        songs = [*self.pending.values(), *also]
+        keep = [s.preconverted.path for s in songs if getattr(s, "preconverted", None) is not None]
         cleanup_video_cache(keep)
 
-    def _finish_preview(self, initial, result, *, stay=False):
+    def _finish_preview(self, initial, result, *, order=None):
+        """The import preview closed: back to the sheet with the songs as they were edited there."""
         system.WINDOWS and self.window.attributes("-disabled", False)
         if result is None:
             self._prune_video_cache()
+            self._next_send()
             return
-        batch, target, direct = result
-        for song in initial:
-            if song.key not in batch:
-                self.pending.pop(song.key, None)
-        self.pending.update(batch)
-        self._prune_video_cache()
-        previous_target = self.queue_target
+        batch, target, _ = result
+        self._prune_video_cache(batch.values())
         if batch:
-            self.queue_target = target
-        elif not self.pending:
-            self.queue_target = None
-        if not stay:  # a send from the music library keeps its page; the panel follows the transfer
-            self.view = "queue"
-            self.search.set("")
-        self.render(keep_view=stay)
-        if direct:
-            self.send(batch, previous_target=previous_target)
-        else:
-            qkind = _media_batch_kind(self.pending.values())
-            self.status.set(tr("待传 {value}。点「传入 iPod」开始。", value=_counted(qkind, len(self.pending))))
-
-    def _fit_queue_bar(self, _=None):
-        """Drop the 传入位置 label when the bar cannot fit it next to a usable box; bring it back when it can."""
-        bar = self.queue_bar
-        label_room = self.target_label.winfo_reqwidth() + self.px(17)
-        others = sum(w.winfo_reqwidth() for w in (self.preview_button, self.queue_new_list)) + self.px(10)
-        fits = bar.winfo_width() >= others + label_room + self.px(118)
-        if fits and not self.target_label.winfo_manager():
-            self.target_label.grid()
-        elif not fits and self.target_label.winfo_manager():
-            self.target_label.grid_remove()
+            self.open_send_sheet(batch, target=target, order=order)
 
     def _table_click(self, event):
-        if self.view == "queue":
-            return self._check_click(event)
         return self._rating_click(event)
-
-    def _check_click(self, event):
-        """A click in the tick column ticks or unticks that row; on the heading, every listed row."""
-        if self.busy or self.tree.identify_column(event.x) != "#1":
-            return None
-        if self.tree.identify_region(event.x, event.y) == "heading":
-            keys = [record for record, _ in self.rows.values()]
-            self._apply_checked(keys, any(k in self.unchecked for k in keys))
-            return "break"
-        iid = self.tree.identify_row(event.y)
-        if iid not in self.rows:
-            return None
-        key = self.rows[iid][0]
-        self._apply_checked([key], key in self.unchecked)
-        return "break"
-
-    def set_checked(self, checked):
-        if self.busy or self.view != "queue":
-            return
-        self._apply_checked(self.selected(), checked)
-
-    def _apply_checked(self, keys, checked):
-        keys = [k for k in keys if k in self.pending]
-        if not keys:
-            return
-        if checked:
-            self.unchecked.difference_update(keys)
-        else:
-            self.unchecked.update(keys)
-        for iid, (record, _) in self.rows.items():
-            if record in keys and self.tree.exists(iid):
-                self.tree.set(iid, "0", CHECK_OFF if record in self.unchecked else CHECK_ON)
-        self._show_checked_count()
-        self._buttons()
-
-    def _show_checked_count(self):
-        total = len(self.pending)
-        text = getattr(self, "_counter_base", None) or str(self.counter["text"])
-        left = len(self.unchecked & set(self.pending))
-        self.counter.configure(text=tr("{text}，已勾选 {value}", text=text, value=total - left) if left else text)
-
-    def remove_pending(self):
-        if self.busy or self.view != "queue":
-            return
-        selected = set(self.selected())
-        for path in selected:
-            self.pending.pop(path)
-        self.unchecked -= selected
-        self._prune_video_cache()
-        if not self.pending and isinstance(self.queue_target, NewPlaylist):
-            self.queue_target = None
-        self.render()
 
     def send(self, batch=None, *, previous_target=None):
         self._flush_ratings(lambda: self._send(batch, previous_target=previous_target))
 
     def _send(self, batch=None, *, previous_target=None):
+        """Send batch (the songs waiting in self.pending when None) with the saved duplicate handling: the way
+        a batch goes once 以后直接按这些设置传 was chosen in the sheet."""
         if batch is None:
-            batch = {k: v for k, v in self.pending.items() if k not in self.unchecked}
+            batch = dict(self.pending)
         dev, reviewed, target = self.device, batch, self.queue_target
         if not dev or not dev.writable or not reviewed or self.busy:
             return
@@ -2226,10 +2216,11 @@ class App(RatingMixin):
         stay = self.view == "local"  # sent from the music library: stay there when it is done
 
         def done(result):
-            if result is None:  # cancelled before the commit: nothing changed, the queue stays as it was
+            self.window.after(0, self._next_send)  # a batch sent meanwhile follows, once this one is loaded
+            if result is None:  # cancelled before the commit: nothing changed
                 self.render()
                 self.status.set(tr("已取消本次传输，设备没有改动。"))
-                self.transfer_panel.finish(tr("已取消"), tr("设备没有改动，待传列表保持不变。"), ok=False)
+                self.transfer_panel.finish(tr("已取消"), tr("设备没有改动。"), ok=False)
                 return
             added, skipped, replaced, backup, failed, partial = result
             failed_keys = {k for k, _, _ in failed}
@@ -2243,15 +2234,15 @@ class App(RatingMixin):
                 stop_note = "\n" + str(partial.cause)
                 if partial.done_parts < partial.parts:
                     left = sum(1 for path in reviewed if path in self.pending and path not in failed_keys)
-                    stop_note += tr("\n已写入前 {done_parts}/{parts} 批，剩下 {left} {unit}仍在待传列表里。",
+                    stop_note += tr("\n已写入前 {done_parts}/{parts} 批，剩下 {left} {unit}没有传，可以再传一次。",
                                     done_parts=partial.done_parts, parts=partial.parts, left=left, unit=_unit(bkind, left))
             elif partial is not None:
                 left = sum(1 for path in reviewed if path in self.pending and path not in failed_keys)
                 where = tr("第 {value}/{parts} 批", value=partial.done_parts + 1, parts=partial.parts)
                 if partial.cancelled:
-                    stop_note = (tr("已在{where}取消，前 {done_parts} 批已经写入。剩下 {left} {unit}没有传，仍在待传列表里。", where=where, done_parts=partial.done_parts, left=left, unit=_unit(bkind, left)))
+                    stop_note = (tr("已在{where}取消，前 {done_parts} 批已经写入。剩下 {left} {unit}没有传，可以再传一次。", where=where, done_parts=partial.done_parts, left=left, unit=_unit(bkind, left)))
                 else:
-                    stop_note = (tr("{where}出错，已停止：{value}\n前 {done_parts} 批已经写入；剩下 {left} {unit}没有传，仍在待传列表里，处理好后可以接着传。", where=where, value=diagnostics.friendly_error(partial.cause), done_parts=partial.done_parts, left=left, unit=_unit(bkind, left)))
+                    stop_note = (tr("{where}出错，已停止：{value}\n前 {done_parts} 批已经写入；剩下 {left} {unit}没有传，处理好后可以再传一次。", where=where, value=diagnostics.friendly_error(partial.cause), done_parts=partial.done_parts, left=left, unit=_unit(bkind, left)))
             self._prune_video_cache()
             self.search.set("")
             self._transfer_failures = (failed, added + replaced or skipped)
@@ -2531,7 +2522,7 @@ class App(RatingMixin):
 
     def replace_device_cover_from_file(self, tracks=None):
         dev = self.device
-        if self.busy or not dev or not dev.writable or not dev.supports_covers or self.view == "queue":
+        if self.busy or not dev or not dev.writable or not dev.supports_covers:
             return
         targets = self._cover_targets(tracks)
         if not targets:
@@ -2554,7 +2545,7 @@ class App(RatingMixin):
 
     def remove_device_cover(self, tracks=None):
         dev = self.device
-        if self.busy or not dev or not dev.writable or not dev.supports_covers or self.view == "queue":
+        if self.busy or not dev or not dev.writable or not dev.supports_covers:
             return
         targets = [t for t in self._cover_targets(tracks) if t.artwork_id]
         if not targets:
@@ -2569,7 +2560,7 @@ class App(RatingMixin):
 
     def search_device_cover(self, tracks=None):
         dev = self.device
-        if self.busy or not dev or not dev.writable or not dev.supports_covers or self.view == "queue":
+        if self.busy or not dev or not dev.writable or not dev.supports_covers:
             return
         tracks = self._cover_targets(tracks)
         if not tracks:
@@ -2665,7 +2656,7 @@ class App(RatingMixin):
 
     def _delete_music(self, *, all_music=False):
         dev = self.device
-        if self.busy or not dev or not dev.writable or (not all_music and self.view == "queue"):
+        if self.busy or not dev or not dev.writable:
             return
         snap = dev.library.snapshot
         tracks = ([t for t in snap.tracks if is_music(t)] if all_music else self.selected())
@@ -2706,7 +2697,7 @@ class App(RatingMixin):
             name = simpledialog.askstring(tr("新建歌单"), tr("歌单名称"), parent=self.window)
             if not name:
                 return
-        tracks = [t.track_id for t in self.selected()] if self.view != "queue" else []
+        tracks = [t.track_id for t in self.selected()]
         try:
             entries = [self.rows[i][1] for i in self.tree.selection()] if remove else None
             desired = playlist_edit(self.device.library.snapshot, tracks, playlist_id=playlist_id, name=name,
@@ -2716,11 +2707,8 @@ class App(RatingMixin):
             return
         def show_new():
             created = next(p for p in self.device.library.snapshot.playlists if p.name == name.strip())
-            if self.view == "queue":
-                self.queue_target = created.playlist_id
-            else:
-                self.view = created.playlist_id
-                self.search.set("")
+            self.view = created.playlist_id
+            self.search.set("")
             self.render()
         self._save(desired, tr("歌单已保存到 iPod。"), show_new if name is not None else None)
 
@@ -2737,9 +2725,7 @@ class App(RatingMixin):
         menu.tk_popup(self.add_to_list.winfo_rootx(), self.add_to_list.winfo_rooty() + self.add_to_list.winfo_height())
 
     def delete_key(self, _):
-        if self.view == "queue":
-            self.remove_pending()
-        elif self.view in ("library", "audiobooks", "podcasts", "videos"):
+        if self.view in ("library", "audiobooks", "podcasts", "videos"):
             self.delete_music()
         elif self.view in self.target_keys:
             self.change_playlist(self.view, True)
@@ -2786,7 +2772,7 @@ class App(RatingMixin):
 
     def _edit_tags(self):
         tracks = self.selected()
-        if self.busy or not self.device or not self.device.writable or self.view == "queue" or not tracks:
+        if self.busy or not self.device or not self.device.writable or not tracks:
             return
         if len(tracks) > 1:
             ids = {t.track_id for t in tracks}
@@ -2824,7 +2810,7 @@ class App(RatingMixin):
     def _set_album_artist(self):
         """One album artist for the whole album of the selected songs, which joins an album the iPod lists as several."""
         dev, selected = self.device, self.selected()
-        if self.busy or not dev or not dev.writable or self.view == "queue" or not selected:
+        if self.busy or not dev or not dev.writable or not selected:
             return
         # The whole album, wherever the iPod has split it, and any selected song without an album name.
         albums = {t.album.strip().casefold() for t in selected if t.album.strip()}
@@ -2897,7 +2883,7 @@ class App(RatingMixin):
     def _reclassify_selected(self, target_kind):
         dev = self.device
         tracks = [t for t in self.selected() if not is_video(t)]
-        if self.busy or not dev or not dev.writable or self.view == "queue" or not tracks:
+        if self.busy or not dev or not dev.writable or not tracks:
             return
         if target_kind == "podcast" and not getattr(dev, "supports_podcasts", True):
             return
@@ -2914,7 +2900,7 @@ class App(RatingMixin):
 
     def export(self):
         dev, tracks = self.device, tuple(self.selected())
-        if self.busy or not dev or not tracks or self.view == "queue":
+        if self.busy or not dev or not tracks:
             return
         all_vid = all(is_video(t) for t in tracks)
         all_pod = all(is_podcast(t) and not is_video(t) for t in tracks)
@@ -2929,7 +2915,7 @@ class App(RatingMixin):
     def rate(self, rating):
         """Give the selected songs this rating, from 0 to 100. Saving also merges what the iPod recorded."""
         dev, tracks = self.device, self.selected()
-        if self.busy or not dev or not dev.writable or not tracks or self.view == "queue":
+        if self.busy or not dev or not dev.writable or not tracks:
             return
         if not self._confirm_unverified_write(dev):
             return
@@ -2940,7 +2926,7 @@ class App(RatingMixin):
         self._write_ratings(ratings, done)
 
     def group_context_click(self, event):
-        if self.busy or self.browse != "album" or self.view == "queue":
+        if self.busy or self.browse != "album":
             return
         row = self.groups.identify_row(event.y)
         if not row:
@@ -2982,128 +2968,82 @@ class App(RatingMixin):
         selected = self.selected()
         writable = self.device is not None and self.device.writable
         first_sel = selected[0] if selected else None
-        sel_is_video = bool(
-            first_sel is not None and (
-                (self.view == "queue" and first_sel in self.pending and self.pending[first_sel].is_video)
-                or (self.view != "queue" and is_video(first_sel))
-            )
+        sel_is_video = bool(first_sel is not None and is_video(first_sel))
+        menu.add_command(label=tr("▶ 试看视频") if sel_is_video else tr("▶ 播放 / 试听"), accelerator="Space",
+                         command=self.play_selected, state="normal" if selected else "disabled")
+        menu.add_separator()
+        menu.add_command(label=tr("导出到电脑"), state="normal" if selected else "disabled", command=self.export)
+        edit_single = (tr("编辑视频信息") if self.view == "videos"
+                       else tr("编辑有声书信息") if self.view == "audiobooks"
+                       else tr("编辑播客信息") if self.view == "podcasts"
+                       else tr("编辑歌曲信息"))
+        menu.add_command(label=tr("批量修改艺人") if len(selected) > 1 else edit_single,
+                         state="normal" if writable and selected else "disabled",
+                         command=self.edit_tags)
+        menu.add_command(label=tr("设置专辑艺术家…"),
+                         state="normal" if writable and selected and all(map(is_music, selected)) else "disabled",
+                         command=self.set_album_artist)
+        audio_sel = bool(selected) and all(not is_video(t) for t in selected)
+        kind_menu = tk.Menu(menu, tearoff=False)
+        kind_menu.add_command(label=tr("音乐"), command=lambda: self.reclassify_selected("music"))
+        kind_menu.add_command(label=tr("有声书"), command=lambda: self.reclassify_selected("audiobook"))
+        if not self.device or getattr(self.device, "supports_podcasts", True):
+            kind_menu.add_command(label=tr("播客"), command=lambda: self.reclassify_selected("podcast"))
+        menu.add_cascade(label=tr("切换内容分类"), menu=kind_menu,
+                         state="normal" if writable and audio_sel else "disabled")
+        can_lyrics = bool(
+            len(selected) == 1 and self.device and not is_video(selected[0])
+            and selected[0].metadata.location and supports_embedded_lyrics(selected[0].metadata.location)
         )
-        if self.view == "queue":
-            menu.add_command(label=tr("▶ 试看视频") if sel_is_video else tr("▶ 试听音频"), accelerator="Space",
-                             command=self.play_selected, state="normal" if selected else "disabled")
-            menu.add_separator()
-            menu.add_command(label=tr("勾选"), command=lambda: self.set_checked(True), state="normal" if selected else "disabled")
-            menu.add_command(label=tr("取消勾选"), command=lambda: self.set_checked(False), state="normal" if selected else "disabled")
-            menu.add_separator()
-            menu.add_command(label=tr("从待传列表移除"), command=self.remove_pending, state="normal" if selected else "disabled")
-        else:
-            menu.add_command(label=tr("▶ 试看视频") if sel_is_video else tr("▶ 播放 / 试听"), accelerator="Space",
-                             command=self.play_selected, state="normal" if selected else "disabled")
-            menu.add_separator()
-            menu.add_command(label=tr("导出到电脑"), state="normal" if selected else "disabled", command=self.export)
-            edit_single = (tr("编辑视频信息") if self.view == "videos"
-                           else tr("编辑有声书信息") if self.view == "audiobooks"
-                           else tr("编辑播客信息") if self.view == "podcasts"
-                           else tr("编辑歌曲信息"))
-            menu.add_command(label=tr("批量修改艺人") if len(selected) > 1 else edit_single,
-                             state="normal" if writable and selected else "disabled",
-                             command=self.edit_tags)
-            menu.add_command(label=tr("设置专辑艺术家…"),
-                             state="normal" if writable and selected and all(map(is_music, selected)) else "disabled",
-                             command=self.set_album_artist)
-            audio_sel = bool(selected) and all(not is_video(t) for t in selected)
-            kind_menu = tk.Menu(menu, tearoff=False)
-            kind_menu.add_command(label=tr("音乐"), command=lambda: self.reclassify_selected("music"))
-            kind_menu.add_command(label=tr("有声书"), command=lambda: self.reclassify_selected("audiobook"))
-            if not self.device or getattr(self.device, "supports_podcasts", True):
-                kind_menu.add_command(label=tr("播客"), command=lambda: self.reclassify_selected("podcast"))
-            menu.add_cascade(label=tr("切换内容分类"), menu=kind_menu,
-                             state="normal" if writable and audio_sel else "disabled")
-            can_lyrics = bool(
-                len(selected) == 1 and self.device and not is_video(selected[0])
-                and selected[0].metadata.location and supports_embedded_lyrics(selected[0].metadata.location)
-            )
-            menu.add_command(label=tr("查看 / 编辑歌词…") if (writable and getattr(self.device, "supports_lyrics", True)) else tr("查看歌词…"),
-                             state="normal" if can_lyrics else "disabled",
-                             command=self.edit_device_lyrics)
-            cover_targets = self._cover_targets()
-            can_cover = bool(writable and self.device.supports_covers and cover_targets)
-            cover_menu = tk.Menu(menu, tearoff=False)
-            cover_menu.add_command(label=tr("从本地图片更换封面…"),
-                                   state="normal" if can_cover else "disabled",
-                                   command=self.replace_device_cover_from_file)
-            cover_menu.add_command(label=tr("在线抓取封面与信息…"),
-                                   state="normal" if can_cover else "disabled",
-                                   command=self.search_device_cover)
-            cover_menu.add_separator()
-            cover_menu.add_command(label=tr("删除设备封面"),
-                                   state="normal" if can_cover and any(t.artwork_id for t in cover_targets) else "disabled",
-                                   command=self.remove_device_cover)
-            menu.add_cascade(label=tr("封面"), menu=cover_menu, state="normal" if can_cover else "disabled")
-            stars = tk.Menu(menu, tearoff=False)
-            for count in (5, 4, 3, 2, 1):
-                stars.add_command(label="★" * count, command=lambda count=count: self.rate(count * 20))
-            stars.add_separator()
-            stars.add_command(label=tr("清除评级"), command=lambda: self.rate(0))
-            menu.add_cascade(label=tr("评级"), menu=stars, state="normal" if writable and selected else "disabled")
-            menu.add_separator()
-            menu.add_command(label=tr("新建歌单"), state="normal" if writable else "disabled", command=self.change_playlist)
-            editable = [p for p in self.device.library.snapshot.playlists if editable_playlist(p)] if self.device else []
-            sub = tk.Menu(menu, tearoff=False)
-            for p in editable:
-                sub.add_command(label=p.name, command=lambda i=p.playlist_id: self.change_playlist(i))
-            menu.add_cascade(label=tr("加入已有歌单"), menu=sub, state="normal" if writable and selected and editable else "disabled")
-            if any(p.playlist_id == self.view for p in editable):
-                menu.add_command(label=tr("从当前歌单移除"), command=lambda: self.change_playlist(self.view, True),
-                                 state="normal" if writable and selected else "disabled")
-            menu.add_separator()
-            del_label = (tr("从 iPod 删除有声书") if self.view == "audiobooks"
-                         else tr("从 iPod 删除播客") if self.view == "podcasts"
-                         else tr("从 iPod 删除视频") if self.view == "videos"
-                         else tr("从 iPod 删除歌曲"))
-            menu.add_command(label=del_label, accelerator="Delete" if self.view in ("library", "audiobooks", "podcasts", "videos") else "",
-                             command=self.delete_music,
-                             state="normal" if writable and selected and all(is_managed_media(t) for t in selected) else "disabled")
+        menu.add_command(label=tr("查看 / 编辑歌词…") if (writable and getattr(self.device, "supports_lyrics", True)) else tr("查看歌词…"),
+                         state="normal" if can_lyrics else "disabled",
+                         command=self.edit_device_lyrics)
+        cover_targets = self._cover_targets()
+        can_cover = bool(writable and self.device.supports_covers and cover_targets)
+        cover_menu = tk.Menu(menu, tearoff=False)
+        cover_menu.add_command(label=tr("从本地图片更换封面…"),
+                               state="normal" if can_cover else "disabled",
+                               command=self.replace_device_cover_from_file)
+        cover_menu.add_command(label=tr("在线抓取封面与信息…"),
+                               state="normal" if can_cover else "disabled",
+                               command=self.search_device_cover)
+        cover_menu.add_separator()
+        cover_menu.add_command(label=tr("删除设备封面"),
+                               state="normal" if can_cover and any(t.artwork_id for t in cover_targets) else "disabled",
+                               command=self.remove_device_cover)
+        menu.add_cascade(label=tr("封面"), menu=cover_menu, state="normal" if can_cover else "disabled")
+        stars = tk.Menu(menu, tearoff=False)
+        for count in (5, 4, 3, 2, 1):
+            stars.add_command(label="★" * count, command=lambda count=count: self.rate(count * 20))
+        stars.add_separator()
+        stars.add_command(label=tr("清除评级"), command=lambda: self.rate(0))
+        menu.add_cascade(label=tr("评级"), menu=stars, state="normal" if writable and selected else "disabled")
+        menu.add_separator()
+        menu.add_command(label=tr("新建歌单"), state="normal" if writable else "disabled", command=self.change_playlist)
+        editable = [p for p in self.device.library.snapshot.playlists if editable_playlist(p)] if self.device else []
+        sub = tk.Menu(menu, tearoff=False)
+        for p in editable:
+            sub.add_command(label=p.name, command=lambda i=p.playlist_id: self.change_playlist(i))
+        menu.add_cascade(label=tr("加入已有歌单"), menu=sub, state="normal" if writable and selected and editable else "disabled")
+        if any(p.playlist_id == self.view for p in editable):
+            menu.add_command(label=tr("从当前歌单移除"), command=lambda: self.change_playlist(self.view, True),
+                             state="normal" if writable and selected else "disabled")
+        menu.add_separator()
+        del_label = (tr("从 iPod 删除有声书") if self.view == "audiobooks"
+                     else tr("从 iPod 删除播客") if self.view == "podcasts"
+                     else tr("从 iPod 删除视频") if self.view == "videos"
+                     else tr("从 iPod 删除歌曲"))
+        menu.add_command(label=del_label, accelerator="Delete" if self.view in ("library", "audiobooks", "podcasts", "videos") else "",
+                         command=self.delete_music,
+                         state="normal" if writable and selected and all(is_managed_media(t) for t in selected) else "disabled")
         if x is None:
             x, y = self.actions.winfo_rootx(), self.actions.winfo_rooty() + self.actions.winfo_height()
         menu.tk_popup(x, y)
 
-    def add_menu(self):
-        """添加 ▾ on the iPod's pages: the ways to put things in the queue."""
-        menu = tk.Menu(self.window, tearoff=False)
-        menu.add_command(label=tr("添加歌曲…"), accelerator=f"{'⌘' if system.MAC else 'Ctrl+'}O", command=self.pick_files)
-        menu.add_command(label=tr("导入文件夹…"), command=self.pick_folder)
-        menu.add_command(label=tr("导入歌单…"), command=self.pick_playlist_file)
-        menu.add_separator()
-        podcasts = not self.device or getattr(self.device, "supports_podcasts", True)
-        menu.add_command(label=tr("播客与有声书…"), command=self.open_podcast_rss,
-                         state="normal" if podcasts else "disabled")
-        button = self.add_button
-        menu.tk_popup(button.winfo_rootx(), button.winfo_rooty() - menu.winfo_reqheight())
-
-    def _paint_storage(self):
-        """Draw the storage bar at the width it has, from self.storage_parts, at the foot of the iPod's pages.
-        (The sidebar draws its own small one on the iPod's card.)"""
-        if not self.storage_parts:
-            return
-        parts, _ = self.storage_parts
-        drawn = self.__dict__.setdefault("_storage_drawn", {})
-        for name, box, label, height, background in (
-                ("foot", self.storage, self.storage_bar, self.px(10), theme.SURFACE),):
-            if not box.winfo_manager() or box.winfo_width() <= 1:  # not placed, or not laid out yet
-                continue
-            key = (box.winfo_width(), parts, theme.CURRENT)
-            if drawn.get(name, (None,))[0] == key:
-                continue
-            picture = ImageTk.PhotoImage(theme.storage_bar(key[0], height, parts, background), master=self.window)
-            drawn[name] = (key, picture)
-            label.configure(image=picture)
-
     def _show_storage(self, dev, usage):
-        """Work out the parts of the storage bar and its legend for the device on screen."""
+        """Work out the parts of the storage bar (audio, video, other) for the device on screen."""
         if not dev:
             self.storage_parts = None
-            self.storage.pack_forget() if self.storage.winfo_manager() else None
             return
         tracks = dev.library.snapshot.tracks
         video = sum(t.size_bytes for t in tracks if is_video(t))
@@ -3116,17 +3056,7 @@ class App(RatingMixin):
         legend = [(name, size, colour) for name, size, colour in rows if size or name == tr("音频")]
         if usage:
             legend.append((tr("可用"), usage.free, theme.LINE))
-        if (parts, tuple(legend)) != self.storage_parts:
-            self.storage_parts = (parts, tuple(legend))
-            for child in self.storage_legend.winfo_children():
-                child.destroy()
-            for name, size, colour in legend:
-                tk.Label(self.storage_legend, text="●", fg=colour, bg=theme.SURFACE, font=(theme.FONT, 9)).pack(side="left")
-                tk.Label(self.storage_legend, text=f"{name} {theme.size_text(size)}", fg=theme.MUTED, bg=theme.SURFACE,
-                         font=(theme.FONT, 9)).pack(side="left", padx=self.px(2, 14))
-        if not self.storage.winfo_manager():
-            self.storage.pack(side="left", fill="x", expand=True, padx=self.px(18, 18), pady=self.px(4, 0))
-        self._paint_storage()
+        self.storage_parts = (parts, tuple(legend))  # drawn on the sidebar's card
 
     def page_menu(self):
         """The ⋯ at the right of the title row: what acts on the whole page rather than on chosen songs."""
@@ -3148,6 +3078,15 @@ class App(RatingMixin):
         lyrics_state = ("normal" if writable and getattr(dev, "supports_lyrics", True)
                         and any(not is_video(t) for t in dev.library.snapshot.tracks) else "disabled")
         idle = "disabled" if self.busy else "normal"
+        # Adding from this computer: each goes to the iPod through the 传到 iPod sheet.
+        menu.add_command(label=tr("添加文件…"), accelerator=f"{'⌘' if system.MAC else 'Ctrl+'}O", command=self.pick_files,
+                         state="normal" if writable else "disabled")
+        menu.add_command(label=tr("添加文件夹…"), command=self.pick_folder, state="normal" if writable else "disabled")
+        menu.add_command(label=tr("导入歌单文件…"), command=self.pick_playlist_file,
+                         state="normal" if writable else "disabled")
+        menu.add_command(label=tr("播客与有声书…"), command=self.open_podcast_rss,
+                         state="normal" if writable and getattr(dev, "supports_podcasts", True) else "disabled")
+        menu.add_separator()
         menu.add_command(label=tr("刷新"), accelerator="F5", command=self.refresh, state=idle)
         menu.add_command(label=tr("选择设备…"), command=self.pick_device, state=idle)
         menu.add_command(label=tr("修改设备名称"), accelerator="F2", command=self.change_device_name,
@@ -3227,7 +3166,7 @@ class App(RatingMixin):
 
     def _edit_device_lyrics(self):
         dev, tracks = self.device, self.selected()
-        if self.busy or not dev or self.view == "queue" or len(tracks) != 1:
+        if self.busy or not dev or len(tracks) != 1:
             return
         track = tracks[0]
         loc = track.metadata.location
@@ -3426,14 +3365,9 @@ class App(RatingMixin):
             self.update_dot.pack_forget()
 
     def _can_update_now(self):
-        """Installing closes the program, so it waits for work in progress and for songs still queued."""
-        if self.busy or _disabled(self.window):
+        """Installing closes the program, so it waits for work in progress and for batches waiting their turn."""
+        if self.busy or _disabled(self.window) or self.send_later:
             messagebox.showwarning(tr("无法更新"), tr("请等待当前操作完成后再更新。"), parent=self.window)
-            return False
-        if self.pending:
-            kind = _media_batch_kind(self.pending.values())
-            messagebox.showwarning(tr("无法更新"), tr("待传列表里还有 {n} {unit}{noun}，请先传入或移除后再更新。", n=len(self.pending), unit=_unit(kind, len(self.pending)), noun=_noun(kind)),
-                                   parent=self.window)
             return False
         return True
 
@@ -3643,37 +3577,6 @@ class App(RatingMixin):
         if not chosen:
             return
         item = chosen[0]
-        if self.view == "queue":
-            song = self.pending.get(item)
-            if song is None:
-                return
-            if not song.path.is_file():
-                self.status.set(tr("找不到本地文件，无法试听/试看。"))
-                return
-            if song.is_video:
-                profile = getattr(self.device, "video_profile", None) or CLASSIC_VIDEO
-                ready = song.valid_preconverted(profile)
-                self._open_video_preview(
-                    song.path, song.title,
-                    subtitle_path=song.subtitle,
-                    subtitle_font=song.subtitle_font,
-                    subtitle_size=song.subtitle_size,
-                    framing=song.video_framing,
-                    preconverted=ready,
-                )
-                return
-            key = ("queue", song.key)
-            if self._play_meta and self._play_meta.get("key") == key:
-                self.toggle_playback()
-                return
-            start_s = song.cue.start_seconds if song.cue else 0.0
-            dur_s = None
-            if song.cue and song.cue.end_frames is not None:
-                dur_s = max(0.5, song.cue.end_frames / 75.0 - song.cue.start_seconds)
-            label = f"{song.title} · {song.artist}" if song.artist else song.title
-            self._start_audio_playback(song.path, label, key=key, start_s=start_s, duration_s=dur_s)
-            return
-
         dev = self.device
         if dev is None:
             return

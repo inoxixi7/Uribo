@@ -10,7 +10,7 @@ from unittest.mock import patch
 import unittest
 from tempfile import TemporaryDirectory
 
-from test_classicdrop import FIXTURES, ROOT, mock_device
+from test_classicdrop import FIXTURES, ROOT, confirm_sheets, mock_device
 from test_formats_playlists import write_wave
 from test_native_covers import ART_DB, FORMATS, covered_m4a, picture
 sys.path.insert(0, str(ROOT))
@@ -110,10 +110,13 @@ class WindowsUITests(unittest.TestCase):
             self.assertEqual(tuple(dialog.rows), (path,))
             self.assertTrue(True if os.name != "nt" else not ctypes.windll.user32.GetCapture())
             dialog.cancel()
-        self.review(window, drop, check)
+        with TemporaryDirectory() as tmp:
+            ui.device = mock_device(Path(tmp) / "iPod")  # a drop goes to the iPod: 逐首检查… on its sheet
+            with confirm_sheets(app, review=True):
+                self.review(window, drop, check)
         self.assertFalse(ui.pending)
 
-    def test_eject_button_keeps_queue_and_handles_busy_or_veto(self):
+    def test_eject_button_handles_busy_or_veto(self):
         with TemporaryDirectory() as tmp:
             copy = mock_device(Path(tmp) / "iPod")
             window = self.make_window()
@@ -123,7 +126,6 @@ class WindowsUITests(unittest.TestCase):
             ui.device = copy
             ui.render()
             self.assertEqual(str(ui.eject_button["state"]), "disabled")
-            self.review(window, lambda: ui.add_files([FIXTURES / "tone.mp3"]), lambda d: d.queue_button.invoke())
             dev = replace(copy, guid=None, usb_instance=r"USB\VID_05AC&PID_1261\TEST")
             ui.device = dev
             ui.render()
@@ -151,7 +153,6 @@ class WindowsUITests(unittest.TestCase):
             self.assertIsNone(ui.device)
             self.assertIn("已安全弹出", ui.status.get())
             self.assertEqual(str(ui.eject_button["state"]), "disabled")
-            self.assertEqual(list(ui.pending), [FIXTURES / "tone.mp3"])
 
     def test_folder_preview_edit_single_and_album_confirm_isolated_batch(self):
         with TemporaryDirectory() as tmp:
@@ -174,11 +175,6 @@ class WindowsUITests(unittest.TestCase):
             ui = app.App(window)
             window.geometry("1000x640+28000+28000")
             window.update()
-            def offline(d):
-                self.assertFalse(d.device_name)
-                self.assertEqual(str(d.send_button["state"]), "disabled")
-                d.queue_button.invoke()
-            self.review(window, lambda: ui.add_files([FIXTURES / "tone.mp3"]), offline)
             ui.device = device
             ui.render()
             def edit(d):
@@ -207,9 +203,10 @@ class WindowsUITests(unittest.TestCase):
                 d.new_list_button.invoke()
                 self.assertEqual(d.playlist_entry.get(), "最终专辑")
                 d.cancel()
-            with patch.object(app.filedialog, "askdirectory", return_value=str(album)), patch.object(app, "BACKUPS", site / "backups"):
+            with patch.object(app.filedialog, "askdirectory", return_value=str(album)), \
+                    patch.object(app, "BACKUPS", site / "backups"), confirm_sheets(app, review=True):
                 self.review(window, ui.pick_folder, cancel)
-                self.assertEqual(list(ui.pending), [FIXTURES / "tone.mp3"])
+                self.assertFalse(ui.pending)
                 self.assertFalse((site / "backups").exists())
                 def send(d):
                     edit(d)
@@ -228,6 +225,8 @@ class WindowsUITests(unittest.TestCase):
                     d.playlist_entry.delete(0, "end")
                     d.playlist_entry.insert(0, "  自选歌单  ")
                     d.send_button.invoke()
+            with patch.object(app.filedialog, "askdirectory", return_value=str(album)), \
+                    patch.object(app, "BACKUPS", site / "backups"), confirm_sheets(app, review=True):
                 with patch.object(app.messagebox, "showerror") as error:
                     self.review(window, ui.pick_folder, send)
                     stop = time.monotonic() + 15
@@ -236,8 +235,7 @@ class WindowsUITests(unittest.TestCase):
                         time.sleep(.01)
                     self.assertFalse(ui.busy)
                     error.assert_not_called()
-            self.assertEqual(list(ui.pending), [FIXTURES / "tone.mp3"])
-            self.assertIsNone(ui.queue_target)
+            self.assertFalse(ui.pending)
             library = ui.device.library.with_artwork((root / ART_DB).read_bytes())
             existing, created = library.snapshot.playlists
             self.assertEqual(existing.track_ids, ())
@@ -250,65 +248,7 @@ class WindowsUITests(unittest.TestCase):
                 self.assertIsNotNone(library.artwork_read(track.artwork_id, FORMATS, 320))
             self.assertEqual([p.read_bytes() for p in (first, second)], original_audio)
 
-    def test_offline_queue_remembers_new_playlist_until_transfer(self):
-        with TemporaryDirectory() as tmp:
-            site = Path(tmp).resolve()
-            device = mock_device(site / "IPC3")
-            window = self.make_window()
-            ui = app.App(window)
-            window.geometry("1000x640+28000+28000")
-            window.update()
-            files = [FIXTURES / "tone.mp3", FIXTURES / "aac.m4a"]
-            def queue(d):
-                d.new_list_button.invoke()
-                self.assertEqual(d.playlist_entry.get(), next(iter(d.rows.values())).album)
-                d.playlist_entry.delete(0, "end")
-                d.playlist_entry.insert(0, "离线歌单")
-                d.queue_button.invoke()
-            def edit(d):
-                self.assertEqual(tuple(d.rows), tuple(files))
-                self.assertEqual(d.playlist_entry.get(), "离线歌单")
-                d.playlist_entry.delete(0, "end")
-                d.playlist_entry.insert(0, "出门听")
-                d.queue_button.invoke()
-            def settle():
-                deadline = time.monotonic() + 15
-                while ui.busy and time.monotonic() < deadline:
-                    window.update()
-                    time.sleep(.01)
-                self.assertFalse(ui.busy)
-            with patch.object(app, "BACKUPS", site / "backup"), patch.object(app.messagebox, "showerror") as error:
-                self.review(window, lambda: ui.add_files(files), queue)
-                self.assertEqual(ui.target.get(), "离线歌单（新建）")
-                self.assertEqual(str(ui.send_button["state"]), "disabled")
-                ui.tree.selection_set("0")
-                self.review(window, ui.queue_new_list.invoke, edit)
-                self.assertEqual(ui.target.get(), "出门听（新建）")
-                extra = FIXTURES / "lossless.m4a"
-                self.review(window, lambda: ui.add_files([extra]), lambda d: d.queue_button.invoke())
-                ui.tree.selection_set("2")
-                def remove_extra(d):
-                    self.assertEqual(tuple(d.rows), (extra,))
-                    d.remove_selected()
-                    d.queue_button.invoke()
-                self.review(window, ui.preview_button.invoke, remove_extra)
-                self.assertEqual(tuple(ui.pending), tuple(files))
-                self.assertEqual(ui.target.get(), "出门听（新建）")
-                ui.load(device.root)
-                settle()
-                self.assertEqual(ui.target.get(), "出门听（新建）")
-                self.assertEqual((device.root / app.DB).read_bytes(), device.original)
-                self.assertFalse((site / "backup").exists())
-                ui.send_button.invoke()
-                settle()
-                error.assert_not_called()
-            snap = ui.device.library.snapshot
-            created, = snap.playlists
-            self.assertEqual((created.name, created.track_ids), ("出门听", tuple(t.track_id for t in snap.tracks)))
-            self.assertEqual((ui.view, ui.queue_target, ui.target.get()), (created.playlist_id, created.playlist_id, "出门听"))
-            self.assertFalse(ui.pending)
-
-    def test_send_from_the_music_library_goes_straight_to_the_ipod_in_order(self):
+    def test_send_from_the_music_library_keeps_the_playlist_order(self):
         with TemporaryDirectory() as tmp:
             site = Path(tmp).resolve()
             device = mock_device(site / "IPC3")
@@ -325,16 +265,18 @@ class WindowsUITests(unittest.TestCase):
                     window.update()
                     time.sleep(.01)
                 self.assertFalse(ui.busy)
+            sheets = confirm_sheets(app)
             with patch.object(app, "BACKUPS", site / "backup"), patch.object(app.messagebox, "showerror") as error, \
-                    patch.object(app, "ImportDialog") as preview:
+                    patch.object(app, "ImportDialog") as preview, sheets:
                 ui.load(device.root)
                 settle()
                 ui.view = "local"
                 ui.render(keep_view=True)
                 ui.send_from_local("通勤", [second, first])
                 settle(lambda: playlist() is not None)
-                preview.assert_not_called()  # no import preview on the way
+                preview.assert_not_called()  # the sheet only, no import preview on the way
                 error.assert_not_called()
+                self.assertEqual(sheets.plans[0].title, "把歌单「通勤」传到 iPod")
                 by_id = {t.track_id: t.title for t in ui.device.library.snapshot.tracks}
                 titles = {t.track_id: t for t in ui.device.library.snapshot.tracks}
                 self.assertEqual(len(playlist().track_ids), 2)
@@ -343,89 +285,14 @@ class WindowsUITests(unittest.TestCase):
                 self.assertEqual(ui.pending, {})
                 self.assertEqual(ui.view, "local")  # still on the library page
 
-                # Loose songs go straight in too; what is already there meets the duplicate question as usual,
-                # and cancelling it closes the panel the send opened.
-                with patch.object(app, "DuplicateResolutionDialog") as duplicates:
-                    ui.send_from_local(None, [first])
-                    settle(lambda: duplicates.called)
-                    self.assertTrue(ui.transfer_panel.running)
-                    duplicates.call_args.kwargs["on_close"](None)
-                self.assertFalse(ui.transfer_panel.running)
-                ui.duplicate_mode = "skip"
+                # Loose songs go through the sheet too, which counts what the iPod already has.
                 ui.send_from_local(None, [first])
-                settle(lambda: not ui.transfer_panel.running)
+                settle(lambda: len(sheets.plans) == 2 and not ui.transfer_panel.running)
+                self.assertEqual(sheets.plans[1].duplicates, 1)
                 preview.assert_not_called()
                 self.assertEqual(len(ui.device.library.snapshot.tracks), 2)
                 self.assertEqual(ui.view, "local")
 
-    def test_queue_ticks_choose_what_is_sent_and_unticked_items_stay_queued(self):
-        with TemporaryDirectory() as tmp:
-            site = Path(tmp).resolve()
-            device = mock_device(site / "IPC3")
-            window = self.make_window()
-            ui = app.App(window)
-            window.geometry("1000x640+28000+28000")
-            window.update()
-            files = [FIXTURES / "tone.mp3", FIXTURES / "aac.m4a", FIXTURES / "lossless.m4a"]
-            def settle():
-                deadline = time.monotonic() + 20
-                while ui.busy and time.monotonic() < deadline:
-                    window.update()
-                    time.sleep(.01)
-                self.assertFalse(ui.busy)
-            with patch.object(app, "BACKUPS", site / "backup"), patch.object(app.messagebox, "showerror") as error:
-                ui.load(device.root)
-                settle()
-                self.review(window, lambda: ui.add_files(files), lambda d: d.queue_button.invoke())
-                window.update()
-                self.assertEqual(ui.columns_shown[0][0], app.CHECK_COLUMN)
-                self.assertEqual([ui.tree.set(i, "0") for i in ui.tree.get_children()], [app.CHECK_ON] * 3)
-                self.assertEqual(ui.send_button["text"], "传入 iPod  (3)")
-
-                # A click in the tick column unticks that row only; the row stays in the queue.
-                ui.tree.see("1")
-                window.update()
-                x0, y1, _, h = ui.tree.bbox("1", "0")
-                ui._check_click(SimpleNamespace(x=x0 + 6, y=y1 + h // 2))
-                self.assertEqual(ui.tree.set("1", "0"), app.CHECK_OFF)
-                self.assertEqual(ui.unchecked, {files[1]})
-                self.assertEqual(ui.send_button["text"], "传入 iPod  (2)")
-                self.assertIn("已勾选 2", ui.counter["text"])
-                # Clicking elsewhere in the row only selects it.
-                x0, y0, w, h = ui.tree.bbox("0", "1")
-                self.assertIsNone(ui._check_click(SimpleNamespace(x=x0 + w // 2, y=y0 + h // 2)))
-                self.assertEqual(ui.unchecked, {files[1]})
-
-                # The heading ticks every row when any is unticked, then unticks all; nothing can be sent then.
-                hx = ui.tree.bbox("0", "0")[0] + 6
-                ui._check_click(SimpleNamespace(x=hx, y=self.heading_y(ui.tree)))
-                self.assertEqual(ui.unchecked, set())
-                ui._check_click(SimpleNamespace(x=hx, y=self.heading_y(ui.tree)))
-                self.assertEqual(ui.unchecked, set(files))
-                self.assertEqual(str(ui.send_button["state"]), "disabled")
-
-                # The menu ticks the selection, and re-rendering keeps the marks.
-                ui.tree.selection_set(("0", "2"))
-                ui.set_checked(True)
-                ui.render()
-                self.assertEqual([ui.tree.set(i, "0") for i in ui.tree.get_children()],
-                                 [app.CHECK_ON, app.CHECK_OFF, app.CHECK_ON])
-                ui.send_button.invoke()
-                settle()
-                settle()
-                error.assert_not_called()
-            snap = ui.device.library.snapshot
-            self.assertEqual(len(snap.tracks), 2)
-            self.assertEqual(tuple(ui.pending), (files[1],))  # the unticked song is still waiting
-            self.assertEqual(ui.unchecked, {files[1]})
-            # Removing a row forgets its mark.
-            ui.view = "queue"
-            ui.render()
-            ui.tree.selection_set(ui.tree.get_children())
-            ui.remove_pending()
-            self.assertEqual((ui.pending, ui.unchecked), ({}, set()))
-
-    @staticmethod
     def heading_y(tree):
         for y in range(1, 60):
             if tree.identify_region(10, y) == "heading":
@@ -469,16 +336,15 @@ class WindowsUITests(unittest.TestCase):
                 seen["mixed"] = d.genre_value.get()
                 d.tree.selection_set(str(first))
                 window.update()
-                d.queue_button.invoke()
-            with patch.object(app, "BACKUPS", site / "backup"), patch.object(app.messagebox, "showerror") as error:
+                d.send_button.invoke()  # 下一步: back to the sheet, which sends
+            with patch.object(app, "BACKUPS", site / "backup"), patch.object(app.messagebox, "showerror") as error, \
+                    confirm_sheets(app):
                 ui.load(device.root)
                 deadline = time.monotonic() + 15
                 while ui.busy and time.monotonic() < deadline:
                     window.update()
                 self.review(window, lambda: ui.add_files([first, second]), interact)
                 self.assertEqual((seen["read"], seen["empty"], seen["mixed"]), ("Jazz", "", ""))
-                self.assertEqual({p: s.genre for p, s in ui.pending.items()}, {first: "流行", second: "City Pop"})
-                ui.send_button.invoke()
                 for _ in range(2):
                     deadline = time.monotonic() + 20
                     while ui.busy and time.monotonic() < deadline:
@@ -523,7 +389,7 @@ class WindowsUITests(unittest.TestCase):
                 d.tree.selection_set(str(mp3))
                 window.update()
                 seen["kept"] = d.track_value.get()
-                d.queue_button.invoke()
+                d.send_button.invoke()
 
             def settle():
                 for _ in range(2):
@@ -531,12 +397,12 @@ class WindowsUITests(unittest.TestCase):
                     while ui.busy and time.monotonic() < deadline:
                         window.update()
 
-            with patch.object(app, "BACKUPS", site / "backup"), patch.object(app.messagebox, "showerror") as error:
+            with patch.object(app, "BACKUPS", site / "backup"), patch.object(app.messagebox, "showerror") as error, \
+                    confirm_sheets(app):
                 ui.load(device.root)
                 settle()
                 self.review(window, lambda: ui.add_files([mp3, m4a]), interact)
                 self.assertEqual(seen, {"read": "2/9", "none": "", "two": ("", "disabled"), "kept": "5/12"})
-                ui.send_button.invoke()
                 settle()
                 error.assert_not_called()
                 by_kind = {Path(t.metadata.location).suffix.lower(): t for t in ui.device.library.snapshot.tracks}
@@ -605,48 +471,44 @@ class WindowsUITests(unittest.TestCase):
                 self.assertFalse(ui.busy)
 
             observed = []
-            def answer(value):
+            def answer(value, pick=None):
                 def click(dialog):
                     song = next(iter(dialog.rows.values()))
                     observed.append((song.mode, song.choices))
                     if value == "cancel":
                         dialog.cancel()
                         return
+                    if pick is not None:
+                        dialog.tree.selection_set(str(pick))
+                        window.update()
                     if value is not None:
                         dialog.mode.set(MODE_NAMES[value])
                         dialog.change_mode()
-                    dialog.queue_button.invoke()
+                    dialog.send_button.invoke()
                 return click
 
             with patch.object(app, "BACKUPS", site / "backup"), patch.object(app.messagebox, "showerror") as error:
-                self.review(window, lambda: ui.add_files([FIXTURES / "tone.mp3"]), lambda d: d.queue_button.invoke())
                 self.review(window, lambda: ui.add_files([wav, second]), answer("cancel"))
-                self.assertEqual(list(ui.pending), [FIXTURES / "tone.mp3"])
-                self.review(window, lambda: ui.drop_files(SimpleNamespace(data=" ".join("{" + str(p) + "}" for p in (wav, second)))), answer(None))
-                self.assertEqual(ui.pending[wav].mode, "alac")
-                ui.tree.selection_set("2")
-                self.review(window, ui.preview_button.invoke, answer("aac"))
-                self.assertEqual(ui.pending[second].mode, "aac")
                 self.review(window, lambda: ui.add_files([hires]), answer("cancel"))
-                self.assertEqual([v for v, _ in observed], ["alac", "alac", "alac", "alac-48"])
-                self.assertEqual(observed[-1][1], ("alac-48", "alac-cd"))
                 self.assertEqual((root / app.DB).read_bytes(), device.original)
-
                 with patch.object(app.simpledialog, "askstring", return_value="测试播放列表"):
                     ui.change_playlist()  # 新建歌单 in the context menu
                 settle()
                 target = ui.device.library.snapshot.playlists[0].playlist_id
-                self.assertEqual((ui.view, ui.target.get(), ui.queue_target), ("queue", "测试播放列表", target))
-                self.assertEqual(ui.target.current(), 1)
-                ui.target.current(0)
-                ui.target.event_generate("<<ComboboxSelected>>")
-                window.update()
-                self.assertIsNone(ui.queue_target)
-                ui.target.current(1)
-                ui.target.event_generate("<<ComboboxSelected>>")
-                window.update()
-                ui.send_button.invoke()
-                settle()
+                self.assertEqual(ui.view, target)
+                # The sheet adds each batch to the playlist chosen there; 逐首检查… changes one song's format.
+                with confirm_sheets(app, target=target) as sheets:
+                    ui.send_paths([FIXTURES / "tone.mp3"])
+                    settle()
+                    while ui.transfer_panel.running or ui.busy:
+                        window.update()
+                    self.assertEqual(sheets.plans[0].targets[1], (target, "测试播放列表"))
+                with confirm_sheets(app, review=True, target=target):
+                    self.review(window, lambda: ui.drop_files(
+                        SimpleNamespace(data=" ".join("{" + str(p) + "}" for p in (wav, second)))), answer("aac", second))
+                    settle()
+                self.assertEqual([v for v, _ in observed], ["alac", "alac-48", "alac"])
+                self.assertEqual(observed[1][1], ("alac-48", "alac-cd"))
                 snap = ui.device.library.snapshot
                 self.assertEqual(ui.view, target)
                 self.assertEqual(snap.playlists[0].track_ids, tuple(t.track_id for t in snap.tracks))
@@ -713,12 +575,9 @@ class WindowsUITests(unittest.TestCase):
                 settle()
                 self.assertEqual(ui.sidebar.device["name"], "测试 iPod")
                 files = [FIXTURES / "tone.mp3", covered_m4a(site / "有封面.m4a")]
-                self.review(window, lambda: ui.drop_files(SimpleNamespace(data=" ".join("{" + str(p) + "}" for p in files))),
-                            lambda d: d.queue_button.invoke())
-                self.assertEqual(ui.view, "queue")
-                self.assertEqual(len(ui.tree.get_children()), 2)
-                with patch("transfer.prepare_covers", return_value=(None, 0)):
-                    ui.send_button.invoke()
+                with patch("transfer.prepare_covers", return_value=(None, 0)), confirm_sheets(app, review=True):
+                    self.review(window, lambda: ui.drop_files(SimpleNamespace(data=" ".join("{" + str(p) + "}" for p in files))),
+                                lambda d: (self.assertEqual(len(d.rows), 2), d.send_button.invoke()))
                     settle()
                 self.assertEqual(len(ui.device.library.snapshot.tracks), 2)
                 self.assertFalse(ui.pending)
@@ -839,6 +698,7 @@ class WindowsUITests(unittest.TestCase):
 
             window = self.make_window()
             ui = app.App(window, settings=settings)
+            ui.device = mock_device(site / "iPod")  # 逐首检查… is on the way to an iPod
             window.geometry("900x560+28000+28000")
             window.update()
 
@@ -964,6 +824,7 @@ class WindowsUITests(unittest.TestCase):
 
             window = self.make_window()
             ui = app.App(window, settings=settings)
+            ui.device = mock_device(site / "iPod")  # 逐首检查… is on the way to an iPod
             window.geometry("900x560+28000+28000")
             window.update()
 

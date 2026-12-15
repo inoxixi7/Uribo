@@ -10,6 +10,7 @@ import tkinter as tk
 from tkinter import filedialog, ttk
 
 from audio_convert import LOSSLESS_MODES
+from send_sheet import SEND_CONFIRM
 from duplicates import DUPLICATE_MODES
 from lyrics import LYRICS_MODES
 from native_covers import COVER_MODES
@@ -76,8 +77,10 @@ class SettingsDialog(tk.Toplevel):
         self._section(body, tr("传输"))
         self._choice(body, "lossless_mode", tr("无损默认规格"), LOSSLESS_MODES,
                      tr("超过 24 位 / 48 kHz 的音源和 DSD 一律转换；选 CD 品质时，16 位 / 44.1 kHz 以上的无损音源也转成 CD 规格。"))
+        self._choice(body, "send_confirm", tr("传到 iPod 前"), SEND_CONFIRM,
+                     tr("在确认表里勾过「以后直接按这些设置传」后，这里会变成「直接按上次的设置传」；改回「每次先确认」就会再打开确认表。"))
         self._choice(body, "duplicate_mode", tr("重复歌曲处理"), DUPLICATE_MODES,
-                     tr("机内已有同一首歌时怎么办。选「每次询问」会在传入前列出来让你逐首决定。"))
+                     tr("机内已有同一首歌时怎么办。确认表里会预先选好这一项。"))
         self._temp_row(body)
 
         self._section(body, tr("封面与歌词"))
