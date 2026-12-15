@@ -10,6 +10,7 @@ import tkinter as tk
 from tkinter import filedialog, ttk
 
 from audio_convert import LOSSLESS_MODES
+from playlist_sync import SAME_LIST
 from send_sheet import SEND_CONFIRM
 from duplicates import DUPLICATE_MODES
 from lyrics import LYRICS_MODES
@@ -81,6 +82,9 @@ class SettingsDialog(tk.Toplevel):
                      tr("在确认表里勾过「以后直接按这些设置传」后，这里会变成「直接按上次的设置传」；改回「每次先确认」就会再打开确认表。"))
         self._choice(body, "duplicate_mode", tr("重复歌曲处理"), DUPLICATE_MODES,
                      tr("机内已有同一首歌时怎么办。确认表里会预先选好这一项。"))
+        if hasattr(self.app, "same_list"):
+            self._choice(body, "same_list", tr("同名歌单"), SAME_LIST,
+                         tr("把资料库的歌单传到 iPod，而 iPod 上已有同名歌单时怎么办。确认表里勾过「以后同名歌单都这样处理」也会改这里。"))
         self._temp_row(body)
 
         self._section(body, tr("封面与歌词"))

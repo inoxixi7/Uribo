@@ -30,7 +30,7 @@ def confirm_sheets(app_module, *, review=False, **choices):
     shown = []
 
     class Answered:
-        def __init__(self, parent, px, plan, *, on_close, duplicate="skip", fmt="auto"):
+        def __init__(self, parent, px, plan, *, on_close, duplicate="skip", fmt="auto", **_):
             self.plan = plan
             shown.append(plan)
             picked = Choices(choices.get("duplicate", duplicate),

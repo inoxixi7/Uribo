@@ -25,7 +25,7 @@ class States(SheetWindow):
 
     def playlist_page(self, panel):
         paths = [Path(p) for p in panel.library.tracks]
-        uid = panel.library.new_playlist("通勤", paths)
+        uid = panel.library.new_playlist("通勤", paths).uid
         panel.open_playlist(uid)
         self.window.update()
         return paths

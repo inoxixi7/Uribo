@@ -67,6 +67,8 @@ class Choices:
     target: object
     remember: bool
     quiet: bool = False  # 这一代机型以后不再提醒, ticked on the yellow block of an unverified model
+    playlist: str = ""  # overwrite / append / new, when the iPod already has a playlist of the same name
+    same_remember: bool = False  # 以后同名歌单都这样处理
 
 
 @dataclass
@@ -84,12 +86,16 @@ class Plan:
     dup_sizes: dict = None  # format -> bytes of the songs the iPod already has: not written unless kept twice
     unverified: str = ""  # the name of a model not yet tried on a real iPod, the first time it is written
     readonly: tuple = ()  # (why, what still works) when the iPod cannot be written: nothing to choose then
+    # (name, songs it holds, songs overwriting takes out, songs appending adds, the name a new one gets) when
+    # a library playlist goes to an iPod that already has one called the same
+    same_name: tuple = ()
 
 
 class SendSheet(tk.Toplevel):
     """on_close(None) when cancelled, ("review", Choices) for 逐首检查…, ("send", Choices) for 开始传输."""
 
-    def __init__(self, parent, px, plan, *, on_close, duplicate="skip", fmt=DEFAULT_FORMAT, on_help=None):
+    def __init__(self, parent, px, plan, *, on_close, duplicate="skip", fmt=DEFAULT_FORMAT, on_help=None,
+                 on_settings=None, same="overwrite"):
         super().__init__(parent)
         self.withdraw()
         self.px, self.plan, self.on_close = px, plan, on_close
@@ -121,6 +127,8 @@ class SendSheet(tk.Toplevel):
         self.duplicate = tk.StringVar(self, duplicate if duplicate in DUPLICATE_CHOICES else "skip")
         self.format = tk.StringVar(self, fmt if fmt in plan.formats else (plan.formats[0] if plan.formats else ""))
         self.quiet = tk.BooleanVar(self, False)
+        self.same = tk.StringVar(self, same if same in ("overwrite", "append", "new") else "overwrite")
+        self.same_remember = tk.BooleanVar(self, False)
         self.remember = tk.BooleanVar(self, False)
         self.format_box = self.target_box = self.room = None
         if plan.readonly:
@@ -136,6 +144,8 @@ class SendSheet(tk.Toplevel):
             row = self._unverified_block(body, row)
         self.room_row = row  # the red block of a batch that does not fit, shown by _show_summary when it applies
         row += 1
+        if plan.same_name:
+            row = self._same_name_block(body, row, on_settings)
         if plan.duplicates:
             box = ttk.Labelframe(body, text=" " + tr("其中 {n} 首已经在 iPod 上", n=f"{plan.duplicates:,}") + " ",
                                  style="Card.TLabelframe", padding=px(14, 8), labelanchor="nw")
@@ -145,7 +155,9 @@ class SendSheet(tk.Toplevel):
                                 style="Card.TRadiobutton").pack(side="left", padx=px(0, 22))
             row += 1
 
-        fields = [("format", tr("传输格式")), ("target", tr("同时加入 iPod 歌单"))]
+        fields = [("format", tr("传输格式"))]
+        if not plan.same_name:  # the playlist it goes into is the choice above
+            fields.append(("target", tr("同时加入 iPod 歌单")))
         for column, (name, label) in enumerate(fields):
             tk.Label(body, text=label, bg=theme.CARD, fg=theme.NAVY, font=(theme.FONT, 10, "bold"),
                      anchor="w").grid(row=row, column=column, sticky="w", pady=px(18, 6),
@@ -307,6 +319,41 @@ class SendSheet(tk.Toplevel):
         bar.create_rectangle(0, 0, width, height, fill=theme.DANGER, width=0)
         bar.create_rectangle(0, 0, split, height, fill=theme.BLUE, width=0)
 
+    def _same_name_block(self, body, row, on_settings):
+        """The iPod has a playlist of the name already: make it the library's, add the new songs, or another."""
+        px = self.px
+        name, held, leaving, added, other = self.plan.same_name
+        box = ttk.Labelframe(body, text=" " + tr("iPod 上已经有同名歌单「{name}」（{n} 首）", name=name, n=held) + " ",
+                             style="Card.TLabelframe", padding=px(14, 8), labelanchor="nw")
+        box.grid(row=row, columnspan=2, sticky="ew", pady=px(18, 0))
+        choices = (
+            ("overwrite", tr("覆盖，和资料库保持一致"),
+             tr("顺序照资料库排；资料库里已经删掉的 {n} 首会移出这个歌单，歌本身留在 iPod 上。", n=leaving) if leaving
+             else tr("顺序照资料库排；资料库里删掉的歌会移出这个歌单，歌本身留在 iPod 上。")),
+            ("append", tr("只补上新歌"),
+             tr("iPod 歌单里原有的歌和顺序都不动，{n} 首新歌加在末尾。", n=added) if added
+             else tr("iPod 歌单里原有的歌和顺序都不动；资料库里没有新歌要补。")),
+            ("new", tr("另建一个「{name}」", name=other), ""),
+        )
+        self.same_buttons = {}
+        for key, title, detail in choices:
+            button = ttk.Radiobutton(box, text=title, value=key, variable=self.same, style="Card.TRadiobutton")
+            button.pack(anchor="w", pady=px(6, 0))
+            self.same_buttons[key] = button
+            if detail:
+                tk.Label(box, text=detail, bg=theme.CARD, fg=theme.MUTED, font=(theme.FONT, 9), anchor="w",
+                         justify="left", wraplength=px(470)).pack(anchor="w", padx=px(26, 0))
+        foot = tk.Frame(body, bg=theme.CARD)
+        foot.grid(row=row + 1, columnspan=2, sticky="ew", pady=px(10, 0))
+        ttk.Checkbutton(foot, text=tr("以后同名歌单都这样处理"), variable=self.same_remember,
+                        style="Card.TCheckbutton").pack(side="left")
+        if on_settings is not None:
+            self.settings_link = theme.link(tk.Label(foot, text=tr("默认做法：设置 › 传输"), bg=theme.CARD,
+                                                     fg=theme.BLUE, font=(theme.FONT, 10)))
+            self.settings_link.pack(side="right")
+            self.settings_link.bind("<Button-1>", lambda _: on_settings(self))
+        return row + 2
+
     def _readonly_block(self, body, row, on_help):
         """Gray: the iPod cannot be written, why, and the way to the fix."""
         why, still = self.plan.readonly
@@ -324,7 +371,8 @@ class SendSheet(tk.Toplevel):
     def choices(self):
         target = self.plan.targets[self.target_box.current()][0] if self.target_box is not None else self.plan.target
         return Choices(self.duplicate.get(), self.format.get() or DEFAULT_FORMAT, target, self.remember.get(),
-                       self.quiet.get())
+                       self.quiet.get(), self.same.get() if self.plan.same_name else "",
+                       self.same_remember.get() if self.plan.same_name else False)
 
     def _close(self, result):
         self.result = result

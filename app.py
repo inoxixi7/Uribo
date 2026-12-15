@@ -44,6 +44,8 @@ from podcast_dialog import PodcastFeedDialog
 from ratings import RatingMixin
 from settings_dialog import SettingsDialog
 from selection_bar import SelectionBar
+from playlist_sync import DEFAULT_SAME_LIST, SAME_LIST, SyncPlaylist, preview as same_name_preview, same_name_playlist, \
+    sent_track_ids, synced as synced_playlist
 from send_sheet import (DEFAULT_FORMAT, DEFAULT_SEND_CONFIRM, DUPLICATE_CHOICES, FORMATS, SEND_CONFIRM, Plan as SendPlan,
                         SendSheet, apply_format, has_lossless)
 from sidebar import Sidebar
@@ -262,6 +264,8 @@ class App(RatingMixin):
         self.local_browse = saved.get("local_browse") if saved.get("local_browse") in LOCAL_BROWSE else "albums"
         # The 传到 iPod sheet: shown each time, or skipped once 以后直接按这些设置传 was ticked (settings undo it).
         self.send_confirm = saved.get("send_confirm") if saved.get("send_confirm") in SEND_CONFIRM else DEFAULT_SEND_CONFIRM
+        # A library playlist sent where the iPod has one of the same name: asked on the sheet, or done this way.
+        self.same_list = saved.get("same_list") if saved.get("same_list") in SAME_LIST else DEFAULT_SAME_LIST
         self.send_format = (saved.get("send_format") if saved.get("send_format") in FORMATS
                             else "cd" if lossless_mode == "cd" else DEFAULT_FORMAT)
         if temp_dir:
@@ -767,7 +771,7 @@ class App(RatingMixin):
             self._cancel_rating_timer()
             self._show_pending()
             self.device = None
-            if not isinstance(self.queue_target, NewPlaylist):
+            if not isinstance(self.queue_target, (NewPlaylist, SyncPlaylist)):
                 self.queue_target = None
             self.render()
             self.status.set(tr("「{name}」已断开。", name=name))
@@ -791,7 +795,7 @@ class App(RatingMixin):
         name = dev.library.snapshot.device_name or "iPod"
         def removed(_):
             self.device = None
-            if not isinstance(self.queue_target, NewPlaylist):
+            if not isinstance(self.queue_target, (NewPlaylist, SyncPlaylist)):
                 self.queue_target = None
             self.render()
             self.status.set(tr("「{name}」已安全弹出，可以拔下数据线。", name=name))
@@ -806,7 +810,7 @@ class App(RatingMixin):
             return
         old = self.device
         resolved = Path(folder).resolve()
-        if (not old or old.root != resolved) and not isinstance(self.queue_target, NewPlaylist):
+        if (not old or old.root != resolved) and not isinstance(self.queue_target, (NewPlaylist, SyncPlaylist)):
             self.queue_target = None
         if old and old.root != resolved:
             self.view = "library"
@@ -1058,7 +1062,7 @@ class App(RatingMixin):
                                 "backup_folder": self.backup_folder, "backup_layout": self.backup_layout,
                                 "confirmed_unverified": sorted(self.confirmed_unverified),
                                 "local_browse": self.local_browse, "send_confirm": self.send_confirm,
-                                "send_format": self.send_format}),
+                                "send_format": self.send_format, "same_list": self.same_list}),
                     encoding="utf8")
             except OSError:
                 pass
@@ -1110,6 +1114,12 @@ class App(RatingMixin):
         self._remember()
         if not from_dialog:
             self.status.set(tr("重复歌曲处理已设为：{value}。", value=tr(DUPLICATE_MODES[mode])))
+
+    def set_same_list(self, value, *, from_dialog=False):
+        if value == self.same_list or value not in SAME_LIST or self.busy:
+            return
+        self.same_list = value
+        self._remember()
 
     def set_send_confirm(self, value, *, from_dialog=False):
         if value == self.send_confirm or value not in SEND_CONFIRM or self.busy:
@@ -1807,9 +1817,14 @@ class App(RatingMixin):
         if not entries:
             self.status.set(tr("歌单「{name}」是空的。", name=name))
             return
-        taken = [p.name or "" for p in self.device.library.snapshot.playlists] if self.device else []
-        target = NewPlaylist(unique_playlist_name(name, taken))
-        self.send_paths(list(dict.fromkeys(entries)), target=target, order=entries,
+        snap = self.device.library.snapshot if self.device else None
+        taken = [p.name or "" for p in snap.playlists] if snap else []
+        target, same = NewPlaylist(unique_playlist_name(name, taken)), same_name_playlist(snap, name)
+        if same is not None and self.same_list in ("overwrite", "append"):  # done as 设置 › 传输 › 同名歌单 says
+            target, same = SyncPlaylist(same.playlist_id, same.name, self.same_list), None
+        elif self.same_list == "new":
+            same = None
+        self.send_paths(list(dict.fromkeys(entries)), target=target, order=entries, same=same,
                         title=tr("把歌单「{name}」传到 iPod", name=name))
 
     # --- 传到 iPod: every way of sending opens the same sheet ------------------------------------------
@@ -1818,7 +1833,7 @@ class App(RatingMixin):
         """What files sent from this page are, unless their tags say otherwise."""
         return {"audiobooks": "audiobook", "podcasts": "podcast"}.get(self.view, "music")
 
-    def send_paths(self, paths, *, target=None, order=None, title=None):
+    def send_paths(self, paths, *, target=None, order=None, title=None, same=None):
         """传到 iPod for files on this computer (the bar, a right click, a drop, 添加文件…): read them, check what
         the iPod already has, then the sheet. While a transfer runs, the batch waits and follows it."""
         paths = [Path(p) for p in paths]
@@ -1832,7 +1847,7 @@ class App(RatingMixin):
                 messagebox.showinfo(tr("传到 iPod"), tr("先连接 iPod 才能传。"), parent=self.window)
             return
         if self.busy:
-            self.send_later.append((paths, target, order, title))
+            self.send_later.append((paths, target, order, title, same))
             self.status.set(tr("已排在当前传输后面：{value}。", value=_counted("music", len(paths))))
             return
         kind, allow_video = self._send_kind(), getattr(dev, "supports_video", False)
@@ -1854,7 +1869,7 @@ class App(RatingMixin):
             if errors:
                 diagnostics.log.warning("读取时跳过 %d 个文件：%s", len(errors), errors[:5])
             self.open_send_sheet({s.key: s for s in songs}, target=target, order=order, title=title,
-                                 skipped=len(errors))
+                                 skipped=len(errors), same=same)
 
         self._work(tr("正在读取 {n} 个文件…", n=len(paths)), read, done)
 
@@ -1875,17 +1890,18 @@ class App(RatingMixin):
                                on_help=lambda sheet: messagebox.showinfo(tr("当前为只读"), readonly_explanation(dev),
                                                                          parent=sheet))
 
-    def open_send_sheet(self, batch, *, target=None, order=None, title=None, skipped=0):
+    def open_send_sheet(self, batch, *, target=None, order=None, title=None, skipped=0, same=None):
         """The sheet for songs already read (ImportSongs by key): what the iPod has, the sizes, then the choices.
         With 以后直接按这些设置传 chosen once, the batch goes straight away with the settings saved then."""
         dev = self.device
         if not batch or not dev or not dev.writable or self.busy:
             return
-        if isinstance(target, NewPlaylist) and order:
+        if isinstance(target, (NewPlaylist, SyncPlaylist)) and order:
             self.playlist_orders[target.name.strip().casefold()] = tuple(order)
         allow_alac = dev.supports_alac
         unverified = self._unverified_key(dev)
-        if self.send_confirm == "direct" and not unverified:  # an untried model is warned about on the sheet
+        # An untried model is warned about on the sheet, and a playlist of the same name asked about there.
+        if self.send_confirm == "direct" and not unverified and same is None:  # an untried model is warned about on the sheet
             fitted = {k: apply_format(s, self.send_format, allow_alac=allow_alac) for k, s in batch.items()}
             self.pending, self.queue_target = dict(fitted), target
             self.send(fitted)
@@ -1919,21 +1935,29 @@ class App(RatingMixin):
             targets += [(p.playlist_id, p.name) for p in snap.playlists if editable_playlist(p)]
             if isinstance(target, NewPlaylist):
                 targets.append((target, tr("新建「{name}」", name=target.name)))
+            elif isinstance(target, SyncPlaylist):
+                targets.append((target, tr("「{name}」（{how}）", name=target.name, how=tr(SAME_LIST[target.mode]))))
+            same_name = ()
+            if same is not None:
+                leaving, added = same_name_preview(same, order or list(batch),
+                                                   {m.song_key: m.existing.track_id for m in matches})
+                same_name = (same.name, len(same.track_ids), leaving, added, target.name)
             notes = (tr("另有 {n} 个文件读不出来，已略过。", n=skipped),) if skipped else ()
             plan = SendPlan(title=title or tr("传到「{name}」", name=self._device_name(dev)),
                             count_text=_counted(kind, len(songs)), sizes=sizes, free=free,
                             duplicates=len(matches), formats=formats, targets=tuple(targets), target=target,
-                            notes=notes, dup_sizes=dup_sizes,
+                            notes=notes, dup_sizes=dup_sizes, same_name=same_name,
                             unverified=(describe(dev.profile) or dev.profile.name) if unverified else "")
             duplicate = self.duplicate_mode if self.duplicate_mode in DUPLICATE_CHOICES else "skip"
             self.status.set(tr("确认后开始传输。"))
             self.sheet = SendSheet(self.window, self.px, plan, duplicate=duplicate, fmt=self.send_format,
+                                   on_settings=lambda sheet: self.open_settings(),
                                    on_close=lambda chosen: self._sheet_closed(chosen, batch, matches, order,
-                                                                              warned=unverified))
+                                                                              warned=unverified, same=same))
 
         self._work(tr("正在核对 iPod 上已有的歌曲…"), check, show)
 
-    def _sheet_closed(self, chosen, batch, matches, order, *, warned=None):
+    def _sheet_closed(self, chosen, batch, matches, order, *, warned=None, same=None):
         """warned is the model key of the untried model the sheet warned about: its 我了解 stands for the
         one-time question, and 这一代机型以后不再提醒 makes it the last time."""
         self.sheet = None
@@ -1945,6 +1969,13 @@ class App(RatingMixin):
         dev = self.device
         if not dev or not dev.writable:
             return
+        if same is not None and choices.playlist in ("overwrite", "append"):
+            choices = replace(choices, target=SyncPlaylist(same.playlist_id, same.name, choices.playlist))
+            if order:
+                self.playlist_orders[same.name.strip().casefold()] = tuple(order)
+        if same is not None and choices.same_remember and choices.playlist in SAME_LIST:
+            self.same_list = choices.playlist
+            self._remember()
         fitted = {k: apply_format(s, choices.format, allow_alac=dev.supports_alac) for k, s in batch.items()}
         if action == "review":
             self.add_files((), initial=list(fitted.values()), target=choices.target, order=order)
@@ -1979,8 +2010,8 @@ class App(RatingMixin):
         if self.busy or getattr(self, "sheet", None) is not None:
             self.window.after(400, self._next_send)
             return
-        paths, target, order, title = self.send_later.pop(0)
-        self.send_paths(paths, target=target, order=order, title=title)
+        paths, target, order, title, same = self.send_later.pop(0)
+        self.send_paths(paths, target=target, order=order, title=title, same=same)
 
     def _device_name(self, dev):
         return dev.library.snapshot.device_name or (dev.profile.name if dev.profile else "iPod")
@@ -2496,12 +2527,14 @@ class App(RatingMixin):
                 message += tr("另有 {n} {unit}因源文件异常已跳过。", n=len(failed), unit=_unit(bkind, len(failed)))
             if new_name is not None:
                 message += tr("已新建歌单「{new_name}」。", new_name=new_name)
+            elif sync is not None:
+                message += tr("已更新歌单「{name}」。", name=sync.name)
             elif target is not None:
                 message += tr("已更新目标歌单。")
 
             def show_target():
                 # The page stays where it was: what was sent shows in its iPod column and badges.
-                saved = target
+                saved = sync.playlist_id if sync is not None else target
                 if new_name is not None:
                     saved = next((p.playlist_id for p in self.device.library.snapshot.playlists if p.name == new_name), None)
                 self.queue_target = previous_target if self.pending and previous_target != target else saved
@@ -2533,7 +2566,9 @@ class App(RatingMixin):
             "mixed": tr("正在准备导入媒体…"),
         }.get(bkind, tr("准备传歌…"))
 
-        order = self.playlist_orders.get(new_name.strip().casefold()) if new_name else None
+        sync = target if isinstance(target, SyncPlaylist) else None
+        named = new_name or (sync.name if sync else None)
+        order = self.playlist_orders.get(named.strip().casefold()) if named else None
 
         def run_send(report):
             failed = []
@@ -2542,12 +2577,15 @@ class App(RatingMixin):
                 added, skipped, replaced, backup = transfer_with_duplicates(
                     dev, reviewed, BACKUPS, report,
                     decisions=decisions, match_existing=match_existing,
-                    playlist_id=target if new_name is None else None,
+                    playlist_id=target if new_name is None and sync is None else None,
                     new_playlist_name=new_name, cover_mode=cover_mode,
                     failed_out=failed, lyrics_mode=lyrics_mode, cancelled=cancel.is_set,
                     locations_out=locations,
                 )
-                if order:
+                if sync is not None:  # its write is the change when every song was there already
+                    backup = self._sync_playlist(dev, sync, order or (), locations, match_existing or {},
+                                                 report) or backup
+                elif order:
                     self._apply_playlist_order(dev, new_name, order, locations, decisions or {},
                                                match_existing or {}, report)
             except Cancelled:
@@ -2561,6 +2599,22 @@ class App(RatingMixin):
         panel_title = {"video": tr("正在传入视频"), "podcast": tr("正在传入播客"), "audiobook": tr("正在传入有声书")}.get(
             bkind, tr("正在传到「{name}」", name=self._device_name(dev)))
         self._work(start_msg, run_send, done, panel_title=panel_title)
+
+    def _sync_playlist(self, dev, sync, order, locations, match_existing, report):
+        """The songs are on the iPod: make its playlist of the same name the library's (overwrite) or add the
+        ones it lacks at its end (append), in one more write. Returns the backup of that write, or None."""
+        self.playlist_orders.pop(sync.name.strip().casefold(), None)
+        try:
+            device = Device.open(dev.root, _guid_hex(dev))
+            snap = device.library.snapshot
+            desired = synced_playlist(snap, sync.playlist_id, sent_track_ids(snap, order, locations, match_existing),
+                                      sync.mode)
+            if desired != snap:
+                report(tr("正在更新歌单「{name}」…", name=sync.name))
+                return transfer(device, (), BACKUPS, report, desired=desired)[2]
+        except Exception as exc:  # the songs are in; only the playlist is as it was
+            diagnostics.log.warning("更新同名歌单失败：%s", exc)
+        return None
 
     def _apply_playlist_order(self, dev, name, order, locations, decisions, match_existing, report):
         self.playlist_orders.pop(name.strip().casefold(), None)
