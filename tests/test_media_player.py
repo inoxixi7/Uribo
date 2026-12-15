@@ -5,6 +5,7 @@ import subprocess
 import sys
 import time
 import wave
+import _tkinter
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
@@ -246,14 +247,24 @@ class PlaybackAndSubtitlePreviewUITests(unittest.TestCase):
         return window
 
     def wait_until(self, window, predicate, timeout=10.0):
+        # Events are handled one at a time rather than with update(), which returns only once none are left:
+        # a timer that keeps finding itself due would hold it for ever. Running out of time names the timers.
         end = time.monotonic() + timeout
         while time.monotonic() < end:
-            window.update()
+            for _ in range(500):
+                if not window.tk.dooneevent(_tkinter.DONT_WAIT):
+                    break
             val = predicate()
             if val:
                 return val
             time.sleep(0.02)
-        self.fail("Timed out waiting for UI condition")
+        timers = []
+        for timer in window.tk.splitlist(window.tk.call("after", "info")):
+            try:
+                timers.append(" ".join(window.tk.splitlist(window.tk.call("after", "info", timer))))
+            except app.tk.TclError:
+                pass
+        self.fail("Timed out waiting for UI condition; timers pending: " + "; ".join(timers))
 
     def test_import_video_preview_subtitle_persistence_and_main_window_playback(self):
         with TemporaryDirectory() as tmp:
