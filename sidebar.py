@@ -26,9 +26,13 @@ def count_text(count):
 
 class Sidebar(tk.Frame):
     def __init__(self, master, px, *, on_select, on_new_playlist, on_eject, on_pick_device, on_rename_device,
-                 on_explain_readonly, on_settings):
+                 on_explain_readonly, on_settings, on_drag=None, on_drop_device=None):
+        """on_drag(what): files are being dragged over the sidebar ("enter") or left it ("leave"), so the window
+        shows its drop zones. on_drop_device(paths): files dropped on the iPod card."""
         super().__init__(master, bg=theme.SIDE, width=px(WIDTH))
         self.px = px
+        self.on_drag, self.on_drop_device = on_drag, on_drop_device
+        self.drop_state = None  # None, or the card glows while files are dragged: "ready", "hover" (under them)
         self.on_select, self.on_new_playlist = on_select, on_new_playlist
         self.on_pick_device, self.on_rename_device = on_pick_device, on_rename_device
         self.on_explain_readonly = on_explain_readonly
@@ -52,6 +56,8 @@ class Sidebar(tk.Frame):
                                        style="Flat.TButton", command=lambda: on_settings(self.tools_button))
         self.tools_button.pack(side="left")
         self.measure = theme.measurer(self.canvas, (theme.FONT, 10))
+        theme.enable_drop_events((self.canvas,), enter=self._drag_over, position=self._drag_over,
+                                 leave=self._drag_leave, drop=self._dropped)
         self.data = None
         self.keys = {}        # canvas tag -> row key
         self.pictures = {}
@@ -173,8 +179,12 @@ class Sidebar(tk.Frame):
         height = px(92) + (px(16) if note else 0)
         tag = "card"
         self.keys[tag] = ("ipod", "library")
+        fill, edge, dashed = theme.CARD, theme.LINE, False
+        if self.drop_state is not None:  # files are being dragged: the card is a place to drop them too
+            fill = theme.mix(theme.CARD, theme.BLUE, 0.12 if self.drop_state == "hover" else 0.06)
+            edge, dashed = theme.BLUE, self.drop_state == "ready"
         canvas.create_image(inset, self.y, anchor="nw", tags=tag,
-                            image=self._pill(width, height, theme.CARD, outline=theme.LINE, radius=8))
+                            image=self._pill(width, height, fill, outline=edge, dashed=dashed, radius=8))
         picture = dev.get("picture")
         if picture is not None:
             canvas.create_image(inset + pad, self.y + pad, anchor="nw", image=picture, tags=tag)
@@ -229,6 +239,48 @@ class Sidebar(tk.Frame):
                                   fill=theme.BLUE, font=(theme.FONT, 9), tags="pick")
         canvas.tag_bind(pick, "<ButtonRelease-1>", lambda _: self.on_pick_device())
         self.y += height + px(8)
+
+    # --- files dragged over ----------------------------------------------------------------------------
+
+    def set_drop_state(self, state):
+        """None, "ready" (files are being dragged in the window) or "hover" (they are over the card)."""
+        if state != self.drop_state:
+            self.drop_state = state
+            if self.device is not None:
+                self._draw()
+
+    def card_at(self, x_root, y_root):
+        """Whether the screen point is on the iPod card."""
+        if self.device is None:
+            return False
+        canvas = self.canvas
+        x, y = canvas.canvasx(x_root - canvas.winfo_rootx()), canvas.canvasy(y_root - canvas.winfo_rooty())
+        box = canvas.bbox("card")
+        return box is not None and box[0] <= x <= box[2] and box[1] <= y <= box[3]
+
+    def _drag_over(self, event):
+        if self.on_drag:
+            self.on_drag("enter")
+        over = self.card_at(event.x_root, event.y_root)
+        self.set_drop_state("hover" if over else "ready")
+        return "copy" if over else "refuse_drop"
+
+    def _drag_leave(self, _event):
+        if self.drop_state == "hover":
+            self.set_drop_state("ready")
+        if self.on_drag:
+            self.on_drag("leave")
+
+    def _dropped(self, event):
+        over = self.card_at(event.x_root, event.y_root)
+        self.set_drop_state(None)
+        if self.on_drag:
+            self.on_drag("drop")
+        if not over or self.on_drop_device is None:
+            return "refuse_drop"
+        # tkdnd runs idle callbacks inside the drop. A timer lets the file manager finish the drag first.
+        self.winfo_toplevel().after(0, self.on_drop_device, list(self.tk.splitlist(event.data)))
+        return "copy"
 
     # --- the pointer ----------------------------------------------------------------------------------
 

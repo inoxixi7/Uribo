@@ -4,6 +4,7 @@ The panel sits in the main window in place of the iPod song list. It only reads 
 a playlist to the iPod goes through the main window's import preview, as any other transfer does.
 """
 
+from pathlib import Path
 from queue import Empty, Queue
 from threading import Event, Thread
 import tkinter as tk
@@ -14,7 +15,7 @@ import diagnostics
 from i18n import tr, tr_types
 import ipod_status
 import local_library
-from playlist_files import PLAYLIST_TYPES
+from playlist_files import PLAYLIST_TYPES, is_playlist_file
 import system
 import theme
 
@@ -231,7 +232,7 @@ class LocalLibraryPanel(tk.Frame):
 
     def show(self):
         """Called when the panel comes into view: build it, and scan once per session if folders are set."""
-        if not self.library.scanned and self.library.roots and self.scanning is None:
+        if not self.library.scanned and self.library.has_sources and self.scanning is None:
             self.rescan()
         self.refresh()
 
@@ -251,7 +252,7 @@ class LocalLibraryPanel(tk.Frame):
     def refresh(self):
         for frame in (self.grid_box, self.list_box, self.empty):
             frame.grid_remove()
-        if not self.library.roots and not self.library.playlists and self.mode != "playlists":
+        if not self.library.has_sources and not self.library.playlists and self.mode != "playlists":
             self.empty.grid(row=0, column=0, sticky="nsew")
             self._buttons()
             return
@@ -609,18 +610,61 @@ class LocalLibraryPanel(tk.Frame):
     def import_playlist(self):
         path = filedialog.askopenfilename(parent=self, title=tr("选择电脑上的歌单文件"),
                                           filetypes=tr_types(PLAYLIST_TYPES))
-        if not path:
-            return
+        if path:
+            self._import_playlist_path(path)
+
+    def _import_playlist_path(self, path):
+        """Take a playlist file in as a playlist here, and open it. Returns it, or None when it could not be read."""
         try:
             playlist, missing = self.library.import_playlist_file(path)
         except (OSError, ValueError) as exc:
             messagebox.showerror(tr("导入歌单"), diagnostics.friendly_error(exc), parent=self)
-            return
+            return None
         self.save()
         note = tr("，{n} 项在这台电脑上找不到，已跳过", n=len(missing)) if missing else ""
         self.on_status(tr("已导入歌单「{name}」，共 {count} 首{note}。", name=playlist.name, count=len(playlist.paths), note=note))
         self.mode, self.album, self.playlist_uid = "playlists", None, playlist.uid
         self.refresh()
+        return playlist
+
+    def take_in(self, paths):
+        """Files dropped on 放到资料库: a folder becomes a music folder, scanned now and later; an audio file joins
+        音乐; a playlist file becomes a playlist here. A CUE sheet and anything else is left out, and the status
+        bar says so. Never touches the iPod. Returns "music" when songs are coming, "playlist" when only a
+        playlist came in (and is open), else None."""
+        folders, files, lists, cues, others = [], [], [], [], []
+        for path in map(Path, paths):
+            suffix = path.suffix.lower()
+            if path.is_dir():
+                folders.append(path)
+            elif is_playlist_file(path):
+                lists.append(path)
+            elif suffix == ".cue":
+                cues.append(path)
+            elif suffix in local_library.AUDIO_SUFFIXES and path.is_file():
+                files.append(path)
+            else:
+                others.append(path)
+        new_folders = [f for f in folders if self.library.add_root(f)]
+        new_files = [f for f in files if self.library.add_file(f)]
+        notes = []
+        if cues:
+            notes.append(tr("CUE 整轨要拖到「直接传到 iPod」，在那里分轨"))
+        if others:
+            notes.append(tr("{n} 个文件不是音乐，已跳过", n=len(others)))
+        for path in lists:
+            self._import_playlist_path(path)
+        if new_folders or new_files:
+            self.save()
+            self.rescan()
+            added = [tr("{n} 个文件夹", n=len(new_folders))] if new_folders else []
+            added += [tr("{n} 首", n=len(new_files))] if new_files else []
+            notes.insert(0, tr("已加入资料库：{what}，正在读取", what=tr("、").join(added)))
+        elif (folders or files) and not lists:
+            notes.insert(0, tr("这些已经在资料库里了"))
+        if notes:
+            self.on_status(tr("；").join(notes) + tr("。"))
+        return "music" if new_folders or new_files else "playlist" if lists else None
 
     def _positions(self):
         return sorted(self.rows[i][1] for i in self.tree.selection() if i in self.rows and self.rows[i][1] is not None)
@@ -698,7 +742,7 @@ class LocalLibraryPanel(tk.Frame):
             menu.add_cascade(label=tr("打开音乐文件夹"), menu=opened)
             menu.add_cascade(label=tr("移除文件夹"), menu=remove)
         menu.add_command(label=tr("扫描中…") if self.scanning is not None else tr("重新扫描"), command=self.rescan,
-                         state="normal" if idle and self.library.roots else "disabled")
+                         state="normal" if idle and self.library.has_sources else "disabled")
         menu.add_separator()
         menu.add_command(label=tr("导入歌单文件…"), command=self.import_playlist)
 
@@ -720,7 +764,7 @@ class LocalLibraryPanel(tk.Frame):
             self.refresh()
 
     def rescan(self):
-        if self.scanning is not None or not self.library.roots:
+        if self.scanning is not None or not self.library.has_sources:
             return
         cancel = self.scanning = Event()
         library, messages = self.library, self.messages

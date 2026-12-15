@@ -1037,6 +1037,33 @@ def create_root_window():
         return tk.Tk()
 
 
+def enable_drop_events(widgets, *, enter=None, position=None, leave=None, drop=None):
+    """Register widgets as file drop targets with handlers for the drag coming in, moving, going out and the
+    drop itself; each handler gets the tkdnd event and returns the action ("copy" or "refuse_drop"). Returns
+    False when tkdnd is not active (the tests' fallback windows), where it does nothing."""
+    try:
+        from tkinterdnd2 import DND_FILES
+    except ImportError:
+        return False
+    ok = True
+    for widget in widgets:
+        try:
+            root = widget._root()
+        except Exception:
+            return False
+        if not getattr(root, "TkdndVersion", None) or not hasattr(widget, "drop_target_register"):
+            return False
+        try:
+            widget.drop_target_register(DND_FILES)
+            for sequence, handler in (("<<DropEnter>>", enter), ("<<DropPosition>>", position),
+                                      ("<<DropLeave>>", leave), ("<<Drop>>", drop)):
+                if handler is not None:
+                    widget.dnd_bind(sequence, handler)
+        except (RuntimeError, tk.TclError):
+            ok = False
+    return ok
+
+
 def enable_file_drop(widgets, callback):
     """Register file drag-and-drop on widgets when tkdnd is active; safely no-op on fallback windows."""
     try:

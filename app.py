@@ -39,6 +39,7 @@ from photo_panel import PhotoPanel
 from local_panel import LocalLibraryPanel
 from album_grid import AlbumGrid
 from drop_page import DropPage
+from drop_zone import DropOverlay
 from playlist_files import PLAYLIST_TYPES, is_playlist_file, read_playlist, unique_playlist_name
 from podcast_dialog import PodcastFeedDialog
 from ratings import RatingMixin
@@ -341,7 +342,7 @@ class App(RatingMixin):
         self.keys = []
         self.rows = {}
         self._layout()
-        if self.local_panel.library.roots:  # open on the computer's music when there is some
+        if self.local_panel.library.has_sources:  # open on the computer's music when there is some
             self.view = "local"
         self._search_trace = self.search.trace_add("write", self._search_changed)
         window.bind("<Destroy>", self._on_window_destroy, add="+")
@@ -368,7 +369,8 @@ class App(RatingMixin):
         self.sidebar = Sidebar(w, px, on_select=self.choose_place, on_new_playlist=self.new_local_playlist,
                                on_eject=self.eject, on_pick_device=self.pick_device,
                                on_rename_device=self.change_device_name, on_explain_readonly=self.explain_readonly,
-                               on_settings=lambda _: self.tools_menu())
+                               on_settings=lambda _: self.tools_menu(),
+                               on_drag=self._drag_in_sidebar, on_drop_device=self.drop_to_ipod)
         self.sidebar.grid(row=0, column=0, sticky="nsew")
         self.eject_button, self.tools_button = self.sidebar.eject_button, self.sidebar.tools_button
         self.players = {}
@@ -501,7 +503,12 @@ class App(RatingMixin):
         w.bind("<F5>", lambda _: self.refresh())
         w.bind("<F2>", lambda _: self.change_device_name())
         w.bind(f"<{MOD}-comma>", lambda _: self.open_settings())
-        theme.enable_file_drop((w, self.tree, self.empty), self.drop_files)
+        # Files dragged in: the page gives way to 放到资料库 and 直接传到 iPod (drop_zone.py); the sidebar's iPod
+        # card glows and takes them too.
+        self.drop_overlay = DropOverlay(body, px, on_library=self.drop_to_library, on_ipod=self.drop_to_ipod,
+                                        on_hide=lambda: self.sidebar.set_drop_state(None))
+        theme.enable_drop_events((w, self.tree, self.empty), enter=self._drag_in, position=self._drag_in,
+                                 leave=lambda _: self.drop_overlay.leave_soon(), drop=self.drop_files)
         self.player_bar = theme.round_frame(body, theme.BAR, theme.LINE, padding=(px(10), px(6)))
         self.player_bar.grid(row=3, sticky="ew", pady=px(8, 0))
         self.player_bar.columnconfigure(2, weight=1)
@@ -2311,18 +2318,61 @@ class App(RatingMixin):
             lambda _: self._reload_photos(tr("已从 iPod 删除 {n} 张照片。", n=len(photo_ids))),
         )
 
+    # --- files dragged in: 放到资料库, 直接传到 iPod, or the sidebar's iPod card ----------------------------
+
+    def _drag_in(self, _event=None):
+        """Files are being dragged over the window: show the two zones, and make the iPod card glow."""
+        if _disabled(self.window):
+            return "refuse_drop"
+        # A read-only iPod still takes the drop: the sheet then says why it cannot be written. During a transfer
+        # the files wait behind it.
+        note = tr("先连接 iPod 才能传") if self.device is None else ""
+        self.drop_overlay.show(ipod_ready=not note, ipod_note=note)
+        self.sidebar.set_drop_state("ready")
+        return "refuse_drop"  # the zones take the drop, not the page under them
+
+    def _drag_in_sidebar(self, what):
+        if what == "enter":
+            self._drag_in()
+        elif what == "leave":
+            self.drop_overlay.leave_soon()
+        else:
+            self.drop_overlay.hide()
+
     def drop_files(self, event):
+        """Files dropped on the page itself (no zone was shown): they go to the iPod, as 直接传到 iPod."""
+        self.drop_overlay.hide()
         if self.busy or _disabled(self.window):
             return "refuse_drop"
         paths = self.window.tk.splitlist(event.data)
         # tkdnd runs idle callbacks inside the OLE drop. A timer lets Explorer finish the drag first.
-        if self.view == "photos":
-            self.window.after(0, self.import_photo_paths, paths, self.photo_panel.active_album_id)
-        elif len(paths) == 1 and is_playlist_file(paths[0]):
-            self.window.after(0, self.import_playlist_file, paths[0])
-        else:
-            self.window.after(0, self.send_paths, [p for p in paths if not is_playlist_file(p)])
+        self.window.after(0, self.drop_to_ipod, paths)
         return "copy"
+
+    def drop_to_ipod(self, paths):
+        """直接传到 iPod (or the iPod card): the sheet for the files, folders and CUE sheets; each playlist file
+        becomes an iPod playlist; on the photos page, photos."""
+        if _disabled(self.window):
+            return
+        paths = list(paths)
+        if self.view == "photos":
+            self.import_photo_paths(paths, self.photo_panel.active_album_id)
+            return
+        files = [p for p in paths if not is_playlist_file(p)]
+        if files:
+            self.send_paths(files)
+        for path in (p for p in paths if is_playlist_file(p)):
+            self.import_playlist_file(path)  # waits behind the files when a batch is already being read
+
+    def drop_to_library(self, paths):
+        """放到资料库: folders become music folders, files join 音乐, playlist files become playlists here."""
+        if _disabled(self.window):
+            return
+        came = self.local_panel.take_in(paths)
+        if came == "music":
+            self.choose_place(("local", None))
+        elif came == "playlist":
+            self.choose_place(("local-list", self.local_panel.playlist_uid))
 
     def add_files(self, paths, *, initial=(), target=None, order=None):
         """逐首检查…: the import preview, for titles, covers and formats song by song. What it gives back

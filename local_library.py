@@ -89,6 +89,7 @@ class LocalPlaylist:
 @dataclass
 class LocalLibrary:
     roots: list = field(default_factory=list)
+    files: list = field(default_factory=list)           # single files added outside the folders
     tracks: dict = field(default_factory=dict)          # path -> LocalTrack
     playlists: list = field(default_factory=list)       # LocalPlaylist
     seen_playlist_files: list = field(default_factory=list)
@@ -119,14 +120,15 @@ class LocalLibrary:
                                    paths=[str(x) for x in p.get("paths", ())], source=str(p.get("source") or ""),
                                    updated=int(p.get("updated") or 0))
                      for p in raw.get("playlists", ()) if isinstance(p, dict)]
-        return cls(roots=[str(r) for r in raw.get("roots", ())], tracks=tracks, playlists=playlists,
+        return cls(roots=[str(r) for r in raw.get("roots", ())], files=[str(f) for f in raw.get("files", ())],
+                   tracks=tracks, playlists=playlists,
                    seen_playlist_files=[str(s) for s in raw.get("seen_playlist_files", ())],
                    scanned=int(raw.get("scanned") or 0))
 
     def save(self, path):
         path = Path(path)
         path.parent.mkdir(parents=True, exist_ok=True)
-        data = dict(version=VERSION, roots=self.roots, scanned=self.scanned,
+        data = dict(version=VERSION, roots=self.roots, files=self.files, scanned=self.scanned,
                     tracks=[asdict(t) for t in sorted(self.tracks.values(), key=lambda t: t.path)],
                     playlists=[asdict(p) for p in self.playlists], seen_playlist_files=self.seen_playlist_files)
         with tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=path.parent, prefix=".local-library-",
@@ -144,9 +146,22 @@ class LocalLibrary:
         self.roots = [r for r in self.roots if not _inside(r, folder)] + [folder]
         return True
 
+    def add_file(self, path):
+        """A single audio file to keep in 音乐, read at the next scan. False when it is in already."""
+        path = str(Path(path).expanduser().resolve())
+        if path in self.files or any(_inside(path, r) for r in self.roots):
+            return False
+        self.files.append(path)
+        return True
+
     def remove_root(self, folder):
         self.roots = [r for r in self.roots if r != folder]
-        self.tracks = {p: t for p, t in self.tracks.items() if any(_inside(p, r) for r in self.roots)}
+        self.tracks = {p: t for p, t in self.tracks.items() if not _inside(p, folder) or p in self.files}
+
+    @property
+    def has_sources(self):
+        """Whether there is anything to scan: a folder or a single file."""
+        return bool(self.roots or self.files)
 
     # --- browsing --------------------------------------------------------------------------------------
 
@@ -327,6 +342,7 @@ def scan(library, report=lambda _: None, cancelled=lambda: False):
         audio, lists = _walk(root, cancelled)
         found += audio
         playlist_files += lists
+    found += [Path(f) for f in library.files if Path(f).is_file() and not any(_inside(f, r) for r in library.roots)]
     added = updated = 0
     errors = []
     present = set()
