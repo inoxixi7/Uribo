@@ -52,6 +52,7 @@ class LocalLibraryPanel(tk.Frame):
         self.messages = Queue()
         self.timer = None
         self.busy = False
+        self.send_block = None  # why 传到 iPod is off (no iPod, read-only), or None while it works
         self._layout()
         self.bind("<Destroy>", self._on_destroy, add="+")
 
@@ -116,6 +117,7 @@ class LocalLibraryPanel(tk.Frame):
         self.head_actions.grid(row=3, column=1, sticky="w", pady=px(12, 0))
         # A playlist is sent whole from its page; songs and albums are sent from the bar a selection brings up.
         self.send_button = ttk.Button(self.head_actions, style="Accent.TButton", text=tr("传到 iPod"), command=self.send)
+        self.send_note = tk.Label(self.head_actions, bg=theme.SURFACE, fg=theme.MUTED, font=(theme.FONT, 9))
         self.back_button = ttk.Button(self.head_actions, text=tr("← 返回专辑"), style="Tool.TButton", command=self.close_album)
         self.list_tools = tk.Frame(self.head_actions, bg=theme.SURFACE)
         for label, action in ((tr("上移"), lambda: self.move(-1)), (tr("下移"), lambda: self.move(1)),
@@ -218,6 +220,12 @@ class LocalLibraryPanel(tk.Frame):
             self.query = query
             self.refresh()
 
+    def set_send_block(self, reason):
+        """reason 传到 iPod cannot be used now, shown beside the playlist page's button; None when it can."""
+        if reason != self.send_block:
+            self.send_block = reason
+            self._buttons()
+
     def set_busy(self, busy):
         self.busy = busy
         self._buttons()
@@ -259,7 +267,12 @@ class LocalLibraryPanel(tk.Frame):
 
     def _buttons(self):
         has_rows = bool(self.tree.get_children())
-        self.send_button.configure(state="disabled" if self.busy or not has_rows else "normal")
+        self.send_button.configure(state="disabled" if self.busy or not has_rows or self.send_block else "normal")
+        self.send_note.configure(text=self.send_block or "")
+        if self.send_block and self.send_button.winfo_manager():
+            self.send_note.pack(side="left", padx=self.px(10, 0), after=self.send_button)
+        else:
+            self.send_note.pack_forget()
 
     # --- selection ------------------------------------------------------------------------------------
 
@@ -407,7 +420,7 @@ class LocalLibraryPanel(tk.Frame):
                 self._fill_side()
         else:
             self.side_pane.grid_remove()
-        for widget in (self.send_button, self.back_button, self.list_tools):
+        for widget in (self.send_button, self.send_note, self.back_button, self.list_tools):
             widget.pack_forget()
         # The page title already names a playlist and the list of all songs; an album and an artist are named here.
         if self.album is not None or self.mode == "artists":
@@ -552,7 +565,7 @@ class LocalLibraryPanel(tk.Frame):
         add.add_command(label=tr("新建歌单…"), command=lambda: self.new_playlist(paths))
         menu.add_cascade(label=tr("加入歌单"), menu=add)
         menu.add_command(label=tr("传到 iPod…"), command=lambda: self.on_send(None, paths),
-                         state="disabled" if self.busy else "normal")
+                         state="disabled" if self.busy or self.send_block else "normal")
         if self.mode == "playlists" and self.album is None:
             menu.add_separator()
             menu.add_command(label=tr("移出歌单"), command=self.remove_entries)
@@ -565,7 +578,7 @@ class LocalLibraryPanel(tk.Frame):
         paths = self.selection()[1]
         menu = tk.Menu(self, tearoff=False)
         menu.add_command(label=tr("传到 iPod…"), command=lambda: self.on_send(None, paths),
-                         state="disabled" if self.busy else "normal")
+                         state="disabled" if self.busy or self.send_block else "normal")
         add = tk.Menu(menu, tearoff=False)
         for playlist in self.library.playlists:
             add.add_command(label=playlist.name, command=lambda u=playlist.uid: self._add_to(u, paths))

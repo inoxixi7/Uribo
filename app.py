@@ -149,6 +149,25 @@ BATCH_WORDS = {
 }
 
 
+# Why an iPod is read-only, said in one line for the sheet and the bar; readonly_explanation has the details.
+READONLY_WHY = {
+    "unsigned": "曲库缺少签名，要先用 iTunes 同步一次",
+    "unsupported_signature": "这个曲库的签名格式还不支持写入",
+    "missing_hash72": "缺少 nano 第 5 代写入需要的签名信息",
+    "guid_mismatch": "设备标识和曲库校验对不上",
+    "not_volume": "打开的是电脑上的文件夹，不是 iPod 本身",
+    "no_hardware_id": "读不到这台 iPod 的设备标识",
+    "invalid_usb_serial": "读不到这台 iPod 的设备标识",
+    "no_apple_usb": "读不到这台 iPod 的设备标识",
+    "shuffle_incomplete": "这台 shuffle 的曲库不完整",
+}
+
+
+def readonly_why(device):
+    """The reason a read-only iPod cannot be written, in a line."""
+    return tr(READONLY_WHY.get(getattr(device, "readonly_reason", ""), "这台 iPod 现在只读"))
+
+
 def _counted(kind, count):
     """'3 部视频' or '2 条有声书'. Songs and mixed batches go without the noun: '5 首', '4 项'.
 
@@ -885,10 +904,8 @@ class App(RatingMixin):
         """Show a one-time risk confirmation before the first write to an unverified iPod model."""
         dev = self.device if dev is None else dev
         profile = getattr(dev, "profile", None)
-        if dev is None or profile is None or profile.proven:
-            return True
-        key = f"{profile.family}|{profile.generation or ''}"
-        if key in self.confirmed_unverified:
+        key = self._unverified_key(dev)
+        if key is None:
             return True
         model_label = describe(profile) or profile.name
         ok = messagebox.askyesno(
@@ -902,6 +919,23 @@ class App(RatingMixin):
         self.confirmed_unverified.add(key)
         self._remember()
         return True
+
+    def send_block(self, dev=None):
+        """Why 传到 iPod is off now, for the bar and the playlist page; None while it works."""
+        dev = self.device if dev is None else dev
+        if not dev:
+            return tr("先连接 iPod 才能传")
+        if not dev.writable:
+            return tr("只读：{why}", why=readonly_why(dev))
+        return None
+
+    def _unverified_key(self, dev):
+        """The model key of an iPod nobody has tried this app on, the first time it is written; else None."""
+        profile = getattr(dev, "profile", None)
+        if dev is None or profile is None or profile.proven:
+            return None
+        key = f"{profile.family}|{profile.generation or ''}"
+        return None if key in self.confirmed_unverified else key
 
     def explain_readonly(self):
         dev = self.device
@@ -1413,6 +1447,7 @@ class App(RatingMixin):
         video_view = self.view == "videos"
         photo_view = self.view == "photos"
         self.local_panel.set_busy(self.busy)
+        self.local_panel.set_send_block(self.send_block(dev))
         self.local_panel.set_ipod(self._on_ipod(dev, snap))
         if self.view == "local":
             self.media_tools.grid_remove()
@@ -1792,7 +1827,7 @@ class App(RatingMixin):
         dev = self.device
         if not dev or not dev.writable:
             if dev:
-                self.explain_readonly()  # why it is read-only, and what to do about it
+                self.show_readonly_sheet(dev, paths)  # why it is read-only, and the way to the fix
             else:
                 messagebox.showinfo(tr("传到 iPod"), tr("先连接 iPod 才能传。"), parent=self.window)
             return
@@ -1823,6 +1858,23 @@ class App(RatingMixin):
 
         self._work(tr("正在读取 {n} 个文件…", n=len(paths)), read, done)
 
+    def show_readonly_sheet(self, dev, paths=()):
+        """The sheet with nothing to choose: the iPod cannot be written, why, and 知道了. The bar turns 传到 iPod
+        off first; this catches the other ways in (a drop, a playlist sent from the sidebar)."""
+        files = [p for p in paths if Path(p).is_file()]
+        plan = SendPlan(title=tr("不能传到「{name}」", name=self._device_name(dev)),
+                        count_text=_counted("music", len(files)) if files and len(files) == len(paths) else "",
+                        sizes={}, free=None, duplicates=0, formats=(), targets=(),
+                        readonly=(readonly_why(dev), tr("这台 iPod 上的内容还能浏览、试听和拷回电脑。")))
+        self.status.set(readonly_message(dev))
+
+        def closed(_):
+            self.sheet = None
+
+        self.sheet = SendSheet(self.window, self.px, plan, on_close=closed,
+                               on_help=lambda sheet: messagebox.showinfo(tr("当前为只读"), readonly_explanation(dev),
+                                                                         parent=sheet))
+
     def open_send_sheet(self, batch, *, target=None, order=None, title=None, skipped=0):
         """The sheet for songs already read (ImportSongs by key): what the iPod has, the sizes, then the choices.
         With 以后直接按这些设置传 chosen once, the batch goes straight away with the settings saved then."""
@@ -1832,7 +1884,8 @@ class App(RatingMixin):
         if isinstance(target, NewPlaylist) and order:
             self.playlist_orders[target.name.strip().casefold()] = tuple(order)
         allow_alac = dev.supports_alac
-        if self.send_confirm == "direct":
+        unverified = self._unverified_key(dev)
+        if self.send_confirm == "direct" and not unverified:  # an untried model is warned about on the sheet
             fitted = {k: apply_format(s, self.send_format, allow_alac=allow_alac) for k, s in batch.items()}
             self.pending, self.queue_target = dict(fitted), target
             self.send(fitted)
@@ -1842,21 +1895,24 @@ class App(RatingMixin):
 
         def check(report):
             matches = find_duplicates(dev, batch, report)
+            there = {m.song_key for m in matches}
             report(tr("正在估算大小…"))
-            sizes = {}
+            sizes, dup_sizes = {}, {}
             for fmt in formats or (self.send_format,):
-                total = 0
+                total = dups = 0
                 for song in songs:
                     fitted = apply_format(song, fmt, allow_alac=allow_alac)
-                    total += space.item_size(fitted, fitted.mode, staged=fitted.mode != "copy",
-                                       video_profile=getattr(dev, "video_profile", None)).device
-                sizes[fmt] = total
+                    size = space.item_size(fitted, fitted.mode, staged=fitted.mode != "copy",
+                                           video_profile=getattr(dev, "video_profile", None)).device
+                    total += size
+                    dups += size if song.key in there else 0
+                sizes[fmt], dup_sizes[fmt] = total, dups
             # The room left as the sidebar's card counts it (the iPod's own figures when it gave them).
             usage = self.usage
-            return matches, sizes, usage.free if usage else space.free_space(dev.root)
+            return matches, sizes, dup_sizes, usage.free if usage else space.free_space(dev.root)
 
         def show(result):
-            matches, sizes, free = result
+            matches, sizes, dup_sizes, free = result
             kind = _media_batch_kind(songs)
             snap = dev.library.snapshot
             targets = [(None, tr("不加入"))]
@@ -1867,15 +1923,19 @@ class App(RatingMixin):
             plan = SendPlan(title=title or tr("传到「{name}」", name=self._device_name(dev)),
                             count_text=_counted(kind, len(songs)), sizes=sizes, free=free,
                             duplicates=len(matches), formats=formats, targets=tuple(targets), target=target,
-                            notes=notes)
+                            notes=notes, dup_sizes=dup_sizes,
+                            unverified=(describe(dev.profile) or dev.profile.name) if unverified else "")
             duplicate = self.duplicate_mode if self.duplicate_mode in DUPLICATE_CHOICES else "skip"
             self.status.set(tr("确认后开始传输。"))
             self.sheet = SendSheet(self.window, self.px, plan, duplicate=duplicate, fmt=self.send_format,
-                                   on_close=lambda chosen: self._sheet_closed(chosen, batch, matches, order))
+                                   on_close=lambda chosen: self._sheet_closed(chosen, batch, matches, order,
+                                                                              warned=unverified))
 
         self._work(tr("正在核对 iPod 上已有的歌曲…"), check, show)
 
-    def _sheet_closed(self, chosen, batch, matches, order):
+    def _sheet_closed(self, chosen, batch, matches, order, *, warned=None):
+        """warned is the model key of the untried model the sheet warned about: its 我了解 stands for the
+        one-time question, and 这一代机型以后不再提醒 makes it the last time."""
         self.sheet = None
         if chosen is None:
             self.status.set(tr("已取消，设备没有改动。"))
@@ -1899,8 +1959,12 @@ class App(RatingMixin):
         match_existing = {m.song_key: m.existing.track_id for m in matches}
         self.pending, self.queue_target = dict(fitted), choices.target
 
+        if warned and choices.quiet:
+            self.confirmed_unverified.add(warned)
+            self._remember()
+
         def go():
-            if self._confirm_unverified_write(dev):
+            if warned or self._confirm_unverified_write(dev):
                 self._execute_send(dev, fitted, choices.target, decisions=decisions or None,
                                    match_existing=match_existing or None)
             else:
@@ -1946,12 +2010,7 @@ class App(RatingMixin):
         dev = self.device
         title = (tr("已选 {n} 张专辑（{m} 首）", n=albums, m=f"{len(paths):,}") if albums
                  else tr("已选 {n} 首", n=f"{len(paths):,}"))
-        if not dev:
-            detail = tr("先连接 iPod 才能传")
-        elif not dev.writable:
-            detail = tr("这台 iPod 现在只读")
-        else:
-            detail = ""
+        detail = self.send_block(dev) or ""
         can_send = bool(dev and dev.writable and not self.busy)
         self.selection_bar.show(title, detail, (
             (tr("传到 iPod"), self.local_panel.send_selected, True, can_send),
@@ -1975,7 +2034,7 @@ class App(RatingMixin):
         else:
             title = tr("已选 {n} 首", n=f"{len(items):,}")
         writable = bool(dev.writable and not self.busy)
-        detail = "" if dev.writable else tr("这台 iPod 现在只读")
+        detail = self.send_block(dev) or ""
         lists = tr("加入 iPod 歌单 ▾")
         edit = tr("改信息 / 封面 ▾")
         self.selection_bar.show(title, detail, (

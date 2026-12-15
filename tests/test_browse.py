@@ -195,7 +195,7 @@ class BrowseTests(unittest.TestCase):
         ui.device = replace(ui.device, readonly_reason="unsigned")
         ui._show_selection()
         self.assertEqual((ui.selection_bar.detail["text"], str(ui.selection_bar.buttons["从 iPod 删除"]["state"])),
-                         ("这台 iPod 现在只读", "disabled"))
+                         ("只读：曲库缺少签名，要先用 iTunes 同步一次", "disabled"))
 
     def test_playlist_reordering_waits_for_the_whole_list(self):
         ui = self.ui
