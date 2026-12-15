@@ -162,8 +162,13 @@ class PlaylistOrderOnIPod(unittest.TestCase):
                                  new_playlist_name="文件顺序", locations_out=locations)
         self.assertEqual(set(locations), {new1.resolve(), new2.resolve()})
         device = Device.open(self.root)
-        playlist = next(p for p in device.library.snapshot.playlists if p.name == "文件顺序")
-        self.assertEqual(playlist.track_ids[-1], old_id)  # a send puts the songs already there last
+        snap = device.library.snapshot
+        playlist = next(p for p in snap.playlists if p.name == "文件顺序")
+        by_location = {t.metadata.location: t.track_id for t in snap.tracks}
+        # One send already puts the playlist in file order, the skipped song in its place; only the repeat is
+        # still missing, which apply_playlist_order adds below.
+        self.assertEqual(playlist.track_ids, (by_location[locations[new1.resolve()]], old_id,
+                                              by_location[locations[new2.resolve()]]))
 
         self.assertIsNotNone(apply_playlist_order(device, " 文件顺序 ", order, self.backups, locations=locations,
                                                   decisions=decisions, match_existing=match_existing))
