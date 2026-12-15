@@ -30,7 +30,7 @@ PALETTES = {
         WARN_TEXT="#7a5300", FLOW="#eceef1", FLOW_TITLE="#23272c", FLOW_DETAIL="#6b737c", FLOW_MIRROR=0.42,
         FLOW_SHADE=0.16, ALERT="#c62828", FIELD="#ffffff", CARD="#ffffff", TONAL="#ffffff", TONAL_TEXT="#23272c",
         OUTLINE="#c9ced4", AUDIO="#3f7fe0", VIDEO="#9a5bd3", OTHER="#e5ad32",
-        DOCK="#2b2f36", DOCK_TEXT="#ffffff", DOCK_MUTED="#b4bac3", DOCK_EDGE="#565c66"),
+        DOCK="#2b2f36", DOCK_TEXT="#ffffff", DOCK_MUTED="#b4bac3", DOCK_EDGE="#565c66", ALERT_FILL="#fbeaea"),
     "dark": dict(
         NAVY="#eceef0", BLUE="#4a8bea", MUTED="#9aa1aa", LINE="#36393e", SIDE="#1d1e20", SURFACE="#26272a",
         BAR="#1a1b1d", STRIPE="#2b2c30", HOVER="#303135", FIELD_LINE="#4a4d52", FAINT="#6f757d", HOVER_LINE="#6f757d",
@@ -40,7 +40,7 @@ PALETTES = {
         WARN_TEXT="#e8c27c", FLOW="#1d1e20", FLOW_TITLE="#ffffff", FLOW_DETAIL="#9aa1aa", FLOW_MIRROR=0.5,
         FLOW_SHADE=0.22, ALERT="#ff8a80", FIELD="#1f2023", CARD="#2e2f33", TONAL="#34363a", TONAL_TEXT="#eceef0",
         OUTLINE="#45484d", AUDIO="#4f8ff0", VIDEO="#ad72e3", OTHER="#e9b544",
-        DOCK="#3a3c42", DOCK_TEXT="#ffffff", DOCK_MUTED="#b4bac3", DOCK_EDGE="#5e626a"),
+        DOCK="#3a3c42", DOCK_TEXT="#ffffff", DOCK_MUTED="#b4bac3", DOCK_EDGE="#5e626a", ALERT_FILL="#3d2223"),
 }
 CURRENT = "light"
 ICON = None  # path of the .ico file, set by the application
@@ -51,6 +51,7 @@ NAV_HOVER = SELECTED = SELECTED_TEXT = PRESSED = ACCENT_TEXT = ACCENT_HOVER = AC
 OFF_TEXT = THUMB = THUMB_HOVER = THUMB_PRESSED = OK_FILL = OK_TEXT = WARN_FILL = WARN_TEXT = ALERT = ""
 FLOW = FLOW_TITLE = FLOW_DETAIL = FIELD = CARD = TONAL = TONAL_TEXT = OUTLINE = AUDIO = VIDEO = OTHER = ""
 DOCK = DOCK_TEXT = DOCK_MUTED = DOCK_EDGE = ""  # the dark bar of actions that appears with a selection
+ALERT_FILL = ""  # behind a song that failed to go in, and the failures in the transfer summary
 FLOW_MIRROR = FLOW_SHADE = 0.0
 
 

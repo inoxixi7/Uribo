@@ -15,7 +15,9 @@ import app
 from send_sheet import SendSheet
 
 
-class SendSheetTests(unittest.TestCase):
+class SheetWindow(unittest.TestCase):
+    """A main window with a test iPod loaded, and helpers to wait, find the sheet and fill the music library."""
+
     def setUp(self):
         # Tk objects left by earlier tests are collected here, on the interface thread: a collection that
         # happened to run in a send's worker thread would delete them from the wrong thread and crash Tcl.
@@ -82,6 +84,8 @@ class SendSheetTests(unittest.TestCase):
         self.window.update()
         return panel
 
+
+class SendSheetTests(SheetWindow):
     def test_the_bar_on_a_picked_album_opens_the_sheet_and_sends(self):
         panel = self.local_library()
         album = panel.library.albums()[0]

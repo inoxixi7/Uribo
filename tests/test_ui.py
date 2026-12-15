@@ -240,7 +240,7 @@ class WindowsUITests(unittest.TestCase):
             existing, created = library.snapshot.playlists
             self.assertEqual(existing.track_ids, ())
             self.assertEqual((created.name, created.track_ids), ("自选歌单", tuple(t.track_id for t in library.snapshot.tracks)))
-            self.assertEqual(ui.view, created.playlist_id)
+            self.assertEqual(ui.view, "library")  # the page stays where it was while and after it sends
             self.assertEqual([t.title for t in library.snapshot.tracks], ["改好的歌名", "02"])
             self.assertEqual([t.metadata.file_format for t in library.snapshot.tracks], ["AAC audio file", "Apple Lossless audio file"])
             for track in library.snapshot.tracks:

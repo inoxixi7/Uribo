@@ -17,6 +17,7 @@ from PIL import Image, ImageChops, ImageDraw, ImageFont, ImageTk
 from cover_dialog import _bind_mousewheel
 import diagnostics
 from i18n import tr, tr_types
+import ipod_status
 import local_library
 from playlist_files import PLAYLIST_TYPES
 import system
@@ -106,6 +107,9 @@ class LocalLibraryPanel(tk.Frame):
         self.on_selection, self.on_play = on_selection, on_play
         self.picked = []           # keys of the albums selected in the grid, in the order they were picked
         self.ring = None           # the PhotoImage of the ring drawn round a selected album
+        self.on_ipod = None        # ipod_status.OnIpod of the connected iPod, or None without one
+        self.live = {}             # path_key -> state of the songs in the running or just finished send
+        self.badges = {}           # badge text -> the PhotoImage of its pill
         self.library = local_library.LocalLibrary.load(store) if store else local_library.LocalLibrary()
         self.mode = "albums"
         self.query = ""
@@ -113,6 +117,7 @@ class LocalLibraryPanel(tk.Frame):
         self.artist = None
         self.playlist_uid = None
         self.rows = {}             # table item -> (path, position in playlist or None)
+        self.row_tracks = {}       # table item -> its LocalTrack
         self.covers = {}           # album key -> PhotoImage
         self.cover_art = {}        # album key -> the rounded PIL image behind it, for its hover layer
         self.hovered = None        # (grid index, PhotoImage with the hover layer) of the card under the pointer
@@ -204,14 +209,20 @@ class LocalLibraryPanel(tk.Frame):
         table.grid(row=2, sticky="nsew")
         table.columnconfigure(0, weight=1)
         table.rowconfigure(0, weight=1)
-        self.tree = ttk.Treeview(table, columns=("n", "title", "artist", "album", "time"), show="headings",
+        self.base_widths = {}  # the stretching columns' widths before they share out the room left over
+        self.tree = ttk.Treeview(table, columns=("n", "title", "artist", "album", "ipod", "time"), show="headings",
                                  selectmode="extended")
         for column, label, width, anchor, stretch in (("n", "#", 40, "e", False), ("title", tr("歌名"), 200, "w", True),
                                                       ("artist", tr("艺人"), 120, "w", True),
                                                       ("album", tr("专辑"), 130, "w", True),
+                                                      ("ipod", "iPod", 104, "w", False),
                                                       ("time", tr("时长"), 58, "e", False)):
             self.tree.heading(column, text=label, anchor=anchor)
             self.tree.column(column, width=px(width), anchor=anchor, stretch=stretch, minwidth=px(36))
+            if stretch:
+                self.base_widths[column] = px(width)
+        self.tree.tag_configure("failed", background=theme.ALERT_FILL)
+        self._show_ipod_column()
         self.tree.grid(row=0, column=0, sticky="nsew")
         tree_scroll = ttk.Scrollbar(table, orient="vertical", command=self.tree.yview)
         tree_scroll.grid(row=0, column=1, sticky="ns")
@@ -401,6 +412,107 @@ class LocalLibraryPanel(tk.Frame):
                 x, y = canvas.coords(f"img{index}")[:2]
                 canvas.create_image(x - px(4), y - px(4), anchor="nw", image=self.ring, tags=("ring",))
 
+    # --- where the songs stand with the iPod -------------------------------------------------------------
+
+    def set_ipod(self, on_ipod):
+        """The connected iPod's music (an ipod_status.OnIpod), or None: the table's iPod column and the badges
+        on the album covers follow it."""
+        if on_ipod is self.on_ipod:
+            return
+        self.on_ipod = on_ipod
+        self._show_ipod_column()
+        self._update_ipod()
+
+    def set_live(self, live):
+        """What the running send does to its songs (path_key -> state); {} when it is over."""
+        if live == self.live:
+            return
+        self.live = dict(live)
+        self._update_ipod()
+
+    def _show_ipod_column(self):
+        columns = ("n", "title", "artist", "album") + (("ipod",) if self.on_ipod is not None else ()) + ("time",)
+        if tuple(self.tree["displaycolumns"]) == columns:
+            return
+        # The stretching columns grew to fill the room; back to their own widths, they share it out again with
+        # the iPod column there or not, and 时长 is not pushed past the edge.
+        for column, width in self.base_widths.items():
+            self.tree.column(column, width=width)
+        self.tree.configure(displaycolumns=columns)
+        self.winfo_toplevel().after_idle(self._fill_columns)  # held by the window, which cancels it if it closes first
+
+    def _fill_columns(self):
+        """Share the room left at the right of the table among the stretching columns, as a resize would."""
+        if not self.tree.winfo_exists():
+            return
+        shown = [c for c in self.tree["displaycolumns"]]
+        room = self.tree.winfo_width() - 2 - sum(int(self.tree.column(c, "width")) for c in shown)
+        stretching = [c for c in shown if c in self.base_widths]
+        if room <= 0 or not stretching or self.tree.winfo_width() <= 1:
+            return
+        base = sum(self.base_widths[c] for c in stretching)
+        for column in stretching:
+            share = room * self.base_widths[column] // base
+            self.tree.column(column, width=int(self.tree.column(column, "width")) + share)
+
+    def _ipod_text(self, track):
+        if self.on_ipod is None:
+            return ""
+        return ipod_status.label(ipod_status.state(track, self.on_ipod, self.live))
+
+    def _update_ipod(self):
+        """Refresh the iPod column and the badges in place, without rebuilding the page."""
+        for item, track in self.row_tracks.items():
+            if self.tree.exists(item):
+                self.tree.set(item, "ipod", self._ipod_text(track))
+        theme.stripe(self.tree)
+        self._mark_failed()
+        self._draw_badges()
+
+    def _mark_failed(self):
+        if not self.live:
+            return
+        for item, track in self.row_tracks.items():
+            if self.live.get(ipod_status.path_key(track.path)) == ipod_status.FAILED and self.tree.exists(item):
+                self.tree.item(item, tags=("failed",))
+
+    def _badge_image(self, text):
+        """The pill a badge is drawn on: white with a soft edge, sized for text."""
+        px = self.px
+        font = (theme.FONT, 9, "bold")
+        width = theme.measurer(self.canvas, font)(text) + px(18)
+        height = px(22)
+        key = (text, width, theme.CURRENT)
+        if key not in self.badges:
+            fine = 4
+            image = Image.new("RGBA", (width * fine, height * fine), (0, 0, 0, 0))
+            ImageDraw.Draw(image).rounded_rectangle((0, 0, width * fine - 1, height * fine - 1),
+                                                    radius=height * fine // 2, fill=theme.CARD,
+                                                    outline=theme.LINE, width=fine)
+            self.badges[key] = ImageTk.PhotoImage(image.resize((width, height), Image.Resampling.LANCZOS),
+                                                  master=self)
+        return self.badges[key]
+
+    def _draw_badges(self):
+        """✓ 在 iPod on the cover of an album that is all on the iPod, ✓ n/total on one partly there."""
+        canvas, px = self.canvas, self.px
+        canvas.delete("badge")
+        if self.on_ipod is None or not self.cards:
+            return
+        cover = px(COVER)
+        for index, (album, _) in enumerate(self.cards):
+            text = ipod_status.badge(album.tracks, self.on_ipod, self.live)
+            if text is None or not canvas.find_withtag(f"img{index}"):
+                continue
+            x, y = canvas.coords(f"img{index}")[:2]
+            right, bottom = x + cover - px(8), y + cover - px(8)
+            image = self._badge_image(text)
+            tags = ("badge", f"card{index}")
+            canvas.create_image(right, bottom, anchor="se", image=image, tags=tags)
+            canvas.create_text(right - image.width() // 2, bottom - image.height() // 2, text=text,
+                               fill=theme.OK_TEXT, font=(theme.FONT, 9, "bold"), tags=tags)
+        canvas.tag_raise("ring")
+
     # --- album grid -----------------------------------------------------------------------------------
 
     def _draw_grid(self, reset=False):
@@ -452,6 +564,7 @@ class LocalLibraryPanel(tk.Frame):
         canvas.configure(scrollregion=(0, 0, width + 2 * inset, rows * row_height + px(10)))
         shown = {a.key for a in albums}
         self.picked = [k for k in self.picked if k in shown]
+        self._draw_badges()
         self._draw_rings()
         if reset:
             canvas.yview_moveto(0)
@@ -645,16 +758,20 @@ class LocalLibraryPanel(tk.Frame):
         selected = set(self.tree.selection())
         self.tree.delete(*self.tree.get_children())
         self.rows = {}
+        self.row_tracks = {}
         for position, track in enumerate(songs):
             if words and playlist is not None and not track.matches(words):
                 continue
             number = (f"{track.disc}-{track.track}" if track.disc > 1 else str(track.track or "")) \
                 if self.album is not None else str(position + 1)
             item = self.tree.insert("", "end", values=(number, track.title, track.shown_artist, track.shown_album,
+                                                       self._ipod_text(track),
                                                        _clock(track.duration) if track.duration else ""))
             self.rows[item] = (track.path, position if playlist is not None else None)
+            self.row_tracks[item] = track
         self.tree.selection_set([i for i in selected if self.tree.exists(i)])
         theme.stripe(self.tree)
+        self._mark_failed()
         self._buttons()
 
     def _selected_paths(self, all_if_none=True):

@@ -1,4 +1,5 @@
 import ctypes
+import gc
 import json
 from dataclasses import replace
 from pathlib import Path
@@ -46,6 +47,7 @@ from send_sheet import (DEFAULT_FORMAT, DEFAULT_SEND_CONFIRM, DUPLICATE_CHOICES,
 from sidebar import Sidebar
 from music_import import scan_inputs
 from transfer_panel import TransferPanel
+import ipod_status
 import theme
 from library import (CDB, DB, SD, UNSIGNABLE_REASONS, Device, MediaType, PlaylistKind, editable_playlist,
                      inside, is_audiobook, is_managed_media, is_music, is_podcast, is_video, listening,
@@ -166,6 +168,20 @@ def _noun(kind):
     return "" if i18n.english() else BATCH_WORDS[kind][1]
 
 
+def collect_garbage():
+    """Run Python's cyclic garbage collector here, on the Tk thread, when it is due.
+
+    Left automatic, the collector runs in whichever thread happens to allocate, so a worker thread (an import scan,
+    a transfer) could free a Tk image or variable and Tcl aborts the process. The app turns it off and calls this
+    from its poll loop instead, keeping the same thresholds.
+    """
+    counts, limits = gc.get_count(), gc.get_threshold()
+    for generation in (2, 1, 0):
+        if limits[generation] and counts[generation] >= limits[generation]:
+            gc.collect(generation)
+            return
+
+
 class App(RatingMixin):
     def __init__(self, window, browse="all", settings=None, check_updates=False, watch_devices=False):
         """settings is the file that remembers the theme and browsing mode. Without it nothing is read or saved.
@@ -242,6 +258,9 @@ class App(RatingMixin):
         self.queue_target = None  # the iPod playlist that batch also goes into
         self.send_later = []  # (paths, target, order, title) sent while a transfer ran: they follow it
         self.sheet = None  # the 传到 iPod sheet while it is open
+        self.live = {}  # path_key -> ipod_status state of the songs of the running (or just finished) send
+        self._live_titles = {}  # casefolded title -> path_keys of the running send, to follow its lines
+        self._on_ipod_cache = (None, None)  # (snapshot, ipod_status.OnIpod)
         self.target_keys = [None]  # the iPod playlists songs can be added to
         self.playlist_orders = {}  # casefolded new playlist name -> local files in the order to keep
         self.view = "library"
@@ -294,6 +313,7 @@ class App(RatingMixin):
         self._search_trace = self.search.trace_add("write", self._search_changed)
         window.bind("<Destroy>", self._on_window_destroy, add="+")
         self.render()
+        gc.disable()  # collect_garbage() runs it from _poll, on this thread only
         self._poll_after = window.after(65, self._poll)
         self._title_after = window.after(120, theme.title_bar, window)
         self._update_after = window.after(1500, self.check_updates) if check_updates else None
@@ -460,9 +480,10 @@ class App(RatingMixin):
         self.player_clock.grid(row=0, column=4)
         self.player_bar.grid_remove()
         self.transfer_panel = TransferPanel(body, px, on_cancel=self._cancel_transfer,
-                                            on_done=lambda: self.transfer_panel.hide(),
+                                            on_done=self._transfer_done,
                                             on_eject=self._eject_after_transfer,
-                                            on_failures=self._show_transfer_failures)
+                                            on_failures=self._show_transfer_failures,
+                                            on_reveal=system.reveal, on_retry=self._retry_failed)
         self.transfer_panel.grid(row=4, sticky="ew", pady=px(8, 0))
         self.transfer_panel.grid_remove()
         # The bar of actions on a selection, at the foot of the page while something is selected.
@@ -610,6 +631,7 @@ class App(RatingMixin):
                         self.status.set(data)
                         if self.transfer_panel.running:
                             self.transfer_panel.update_line(data)
+                            self._follow_send(data)
                         else:
                             self._track_progress(data)
                     elif kind == "update":
@@ -638,6 +660,7 @@ class App(RatingMixin):
                             on_error, data = data
                             if on_error is not None:
                                 on_error()
+                            self._set_live({})  # the send stopped with nothing written
                             self.status.set(tr("操作未完成，请查看提示。"))
                             if self.transfer_panel.running:
                                 self.transfer_panel.finish(getattr(self, "_panel_error_title", None) or tr("传输未完成"),
@@ -647,6 +670,7 @@ class App(RatingMixin):
                 pass
             self._tick_player()
         finally:
+            collect_garbage()
             if self.window.winfo_exists():
                 self._poll_after = self.window.after(65, self._poll)
 
@@ -1435,6 +1459,7 @@ class App(RatingMixin):
         video_view = self.view == "videos"
         photo_view = self.view == "photos"
         self.local_panel.set_busy(self.busy)
+        self.local_panel.set_ipod(self._on_ipod(dev, snap))
         if self.view == "local":
             self.media_tools.grid_remove()
             self.media_content.grid_remove()
@@ -2213,18 +2238,22 @@ class App(RatingMixin):
         noun = _noun(bkind)
 
         cancel = self._transfer_cancel = Event()
-        stay = self.view == "local"  # sent from the music library: stay there when it is done
+        self._start_live(reviewed, decisions)
 
         def done(result):
             self.window.after(0, self._next_send)  # a batch sent meanwhile follows, once this one is loaded
             if result is None:  # cancelled before the commit: nothing changed
-                self.render()
+                self._set_live({})
+                self.render(keep_view=True)
                 self.status.set(tr("已取消本次传输，设备没有改动。"))
                 self.transfer_panel.finish(tr("已取消"), tr("设备没有改动。"), ok=False)
                 return
             added, skipped, replaced, backup, failed, partial = result
             failed_keys = {k for k, _, _ in failed}
             done_keys = None if partial is None else set(partial.done_keys)
+            self._finish_live(reviewed, decisions, failed_keys, done_keys)
+            counts = self._summary_counts(bkind, added + replaced, skipped, len(failed))
+            failed_rows, retry = self._failed_rows(reviewed, failed)
             for path in reviewed:
                 if path not in failed_keys and (done_keys is None or path in done_keys):
                     self.pending.pop(path, None)
@@ -2263,7 +2292,8 @@ class App(RatingMixin):
                     message, title = message + stop_note, (tr("已取消") if partial.cancelled else tr("未能传完"))
                 self.status.set(message)
                 self.transfer_panel.finish(title, message, failures=len(failed), ok=not failed and not partial,
-                                           can_eject=not cleanup_failed)
+                                           can_eject=not cleanup_failed, counts=counts, failed_rows=failed_rows,
+                                           retry=retry)
                 return
             if replaced:
                 parts = []
@@ -2283,18 +2313,14 @@ class App(RatingMixin):
                 message += tr("已更新目标歌单。")
 
             def show_target():
+                # The page stays where it was: what was sent shows in its iPod column and badges.
                 saved = target
                 if new_name is not None:
                     saved = next((p.playlist_id for p in self.device.library.snapshot.playlists if p.name == new_name), None)
                 self.queue_target = previous_target if self.pending and previous_target != target else saved
-                if stay and self.view == "local":
-                    self.render(keep_view=True)
-                    return
-                default_view = {"video": "videos", "podcast": "podcasts", "audiobook": "audiobooks"}.get(bkind, "library")
-                self.view = saved if saved is not None else default_view
-                self.render()
+                self.render(keep_view=True)
 
-            title, ok = tr("传输完成"), True
+            title, ok = tr("传完了"), True
             if stop_note:
                 message += stop_note
                 title, ok = (tr("部分完成，已取消") if partial.cancelled else tr("部分完成")), False
@@ -2302,7 +2328,13 @@ class App(RatingMixin):
                 message += tr("取消时已经开始提交，这一批已经写入。")
             if not cleanup_failed:
                 message += tr("可以安全弹出设备。")
-            self.transfer_panel.finish(title, message, failures=len(failed), ok=ok, can_eject=not cleanup_failed)
+            # The chips and the rows say what happened; under them, what that means for the iPod.
+            note = message
+            if failed and not stop_note:
+                note = tr("其余的已经写好，iPod 曲库已保存。失败的那些不影响别的。") + \
+                    (tr("可以安全弹出设备。") if not cleanup_failed else "")
+            self.transfer_panel.finish(title, note, failures=len(failed), ok=ok, can_eject=not cleanup_failed,
+                                       counts=counts, failed_rows=failed_rows, retry=retry)
             self.load(dev.root, _guid_hex(dev), message, show_target)
 
         cover_mode = self.cover_mode
@@ -2340,7 +2372,7 @@ class App(RatingMixin):
             return added, skipped, replaced, backup, failed, None
 
         panel_title = {"video": tr("正在传入视频"), "podcast": tr("正在传入播客"), "audiobook": tr("正在传入有声书")}.get(
-            bkind, tr("正在传入 iPod"))
+            bkind, tr("正在传到「{name}」", name=self._device_name(dev)))
         self._work(start_msg, run_send, done, panel_title=panel_title)
 
     def _apply_playlist_order(self, dev, name, order, locations, decisions, match_existing, report):
@@ -2350,6 +2382,102 @@ class App(RatingMixin):
                                  locations=locations, decisions=decisions, match_existing=match_existing)
         except Exception as exc:  # the playlist is complete, only in the send's order
             diagnostics.log.warning("按歌单文件排序歌单失败：%s", exc)
+
+    # --- where the songs of a send stand (the library's iPod column and badges) --------------------------------
+
+    def _on_ipod(self, dev, snap):
+        """ipod_status.OnIpod for the connected iPod's library, kept while the library is the same."""
+        if dev is None or snap is None:
+            return None
+        cached, index = self._on_ipod_cache
+        if cached is not snap:
+            index = ipod_status.OnIpod(snap)
+            self._on_ipod_cache = (snap, index)
+        return index
+
+    def _set_live(self, live):
+        self.live = live
+        if not live:
+            self._live_titles = {}
+        self.local_panel.set_live(live)
+
+    def _start_live(self, reviewed, decisions):
+        """Every song of the batch waits; those the sheet said to skip are skipped from the start."""
+        keys = ipod_status.keys_of(reviewed)
+        live, titles = {}, {}
+        for key, where in keys.items():
+            skip = (decisions or {}).get(key) == "skip"
+            live[where] = ipod_status.SKIPPED if skip else ipod_status.WAITING
+            if not skip:
+                title = (getattr(reviewed[key], "title", "") or "").casefold()
+                titles.setdefault(title, []).append(where)
+        self._live_titles = titles
+        self._set_live(live)
+
+    def _follow_send(self, line):
+        """A line of the running send that names a song (… 3/12 · <title>): that song is on its way, the ones
+        named before it are in."""
+        if not self._live_titles or " · " not in line or getattr(line, "step", None) is None:
+            return
+        title = str(line).rsplit(" · ", 1)[-1].strip().casefold()
+        wheres = self._live_titles.get(title)
+        if not wheres:
+            return
+        live = dict(self.live)
+        for where, value in live.items():
+            if value == ipod_status.SENDING:
+                live[where] = ipod_status.SENT
+        live[wheres[0]] = ipod_status.SENDING
+        self._set_live(live)
+
+    def _finish_live(self, reviewed, decisions, failed_keys, done_keys):
+        """The batch is over: in, skipped, failed, or (sent part way) left as it was."""
+        live = {}
+        for key, where in ipod_status.keys_of(reviewed).items():
+            if key in failed_keys:
+                live[where] = ipod_status.FAILED
+            elif done_keys is not None and key not in done_keys:
+                continue
+            elif (decisions or {}).get(key) == "skip":
+                live[where] = ipod_status.SKIPPED
+            else:
+                live[where] = ipod_status.SENT
+        self._live_titles = {}
+        self._set_live(live)
+
+    @staticmethod
+    def _summary_counts(kind, sent, skipped, failed):
+        """The chips of the summary: how many went in, were already there, failed."""
+        chips = [(tr("{value}传入", value=_counted(kind, sent)), "ok")]
+        if skipped:
+            chips.append((tr("{value}已有，跳过", value=_counted(kind, skipped)), "plain"))
+        if failed:
+            chips.append((tr("{value}失败", value=_counted(kind, failed)), "fail"))
+        return chips
+
+    @staticmethod
+    def _failed_rows(reviewed, failed):
+        """(file name, reason, path) of each file that failed, and the files 重试 sends again."""
+        rows, again = [], []
+        for key, label, error in failed:
+            song = reviewed.get(key)
+            path = getattr(song, "path", None) or (key if isinstance(key, Path) else None)
+            name = Path(path).name if path is not None else str(label)
+            rows.append((name, diagnostics.friendly_error(error) if isinstance(error, BaseException) else str(error),
+                         path))
+            if path is not None and path not in again:
+                again.append(path)
+        return rows, again
+
+    def _retry_failed(self, paths):
+        """重试这几首: the files that failed go through the sheet again."""
+        self._transfer_done()
+        self.send_paths(list(paths))
+
+    def _transfer_done(self):
+        """完成 under the summary: the panel goes, and the iPod column shows what the iPod has."""
+        self.transfer_panel.hide()
+        self._set_live({})
 
     def _cancel_transfer(self):
         """取消 in the panel. The batch stops at its next check and is undone, unless the commit has begun."""
@@ -2424,7 +2552,7 @@ class App(RatingMixin):
                                parent=self.window)
 
     def _eject_after_transfer(self):
-        self.transfer_panel.hide()
+        self._transfer_done()
         self.eject()
 
     def _save(self, desired, message, after_load=None):

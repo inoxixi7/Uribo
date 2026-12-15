@@ -423,7 +423,7 @@ class PlaybackAndSubtitlePreviewUITests(unittest.TestCase):
                 if dlg is not None and dlg.winfo_exists():
                     dlg.cancel()
 
-            self.assertEqual(ui.view, "videos")
+            self.assertEqual(ui.view, "library")  # the page stays where the send started
             self.assertTrue(any("准备导入视频" in s for s in seen_status), seen_status)
             self.assertTrue(any("烧录字幕" in s for s in seen_status), seen_status)
             self.assertTrue(any("写入视频" in s for s in seen_status), seen_status)

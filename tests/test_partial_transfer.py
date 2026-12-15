@@ -299,12 +299,16 @@ class PartialTransferFaultIsolationTests(unittest.TestCase):
                     warn.assert_not_called()
                     panel = ui.transfer_panel
                     self.assertEqual(panel.state, "finished")
-                    self.assertEqual(panel.title["text"], "✓ 传输完成")
-                    self.assertIn("1 项未能传入", panel.failures["text"])
-                    panel.failures.event_generate("<Button-1>")
-                    warn.assert_called_once()
-                    self.assertEqual(warn.call_args.args[0], "部分文件未能传入")
-                    self.assertIn("broken.flac", warn.call_args.args[1])
+                    self.assertEqual(panel.title["text"], "传完了")
+                    # The summary counts them and lists the failed file with its reason and 重试.
+                    chips = [w["text"] for w in panel.chips.winfo_children()]
+                    self.assertEqual(chips, ["2 首传入", "1 首失败"])
+                    texts = [w["text"] for row in panel.rows.winfo_children() if row is not panel.failures
+                             for part in row.winfo_children()
+                             for w in ([part] + list(part.winfo_children())) if "text" in w.keys()]
+                    self.assertIn("broken.flac", texts)
+                    self.assertIn("重试这 1 首", texts)
+                    self.assertFalse(panel.failures.winfo_manager())
                     panel.done_button.invoke()
                     self.assertFalse(panel.winfo_manager())
                 self.assertEqual(list(ui.pending.keys()), [bad_flac.resolve()])
@@ -413,7 +417,7 @@ class PartialTransferFaultIsolationTests(unittest.TestCase):
                     _settle(self, window, ui)
                     _settle(self, window, ui)  # the reload that follows a transfer
                 self.assertEqual(states, [("正在提交", "disabled")])
-                self.assertEqual(panel.title["text"], "✓ 传输完成")
+                self.assertEqual(panel.title["text"], "传完了")
                 self.assertIn("已传入 4 首。", panel.detail["text"])  # nothing skipped, so not "跳过 0 首"
                 self.assertFalse(panel.failures.winfo_manager())
                 self.assertEqual(ui.pending, {})
