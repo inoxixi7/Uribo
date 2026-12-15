@@ -330,8 +330,7 @@ class DuplicateResolutionDialog(tk.Toplevel):
         action_labels = [tr(v) for v in ITEM_ACTIONS.values()]
         default_label = tr(ITEM_ACTIONS[self.default_action])
         for idx, m in enumerate(self.matches):
-            card = tk.Frame(self.rows_frame, bg=theme.SURFACE, padx=px(12), pady=px(8),
-                            highlightthickness=1, highlightbackground=theme.LINE)
+            card = theme.round_frame(self.rows_frame, theme.SURFACE, theme.LINE, padding=(px(12), px(8)))
             card.grid(row=idx, sticky="ew", pady=px(0, 7))
             card.columnconfigure(1, weight=1)
 

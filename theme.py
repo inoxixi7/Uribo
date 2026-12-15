@@ -386,8 +386,8 @@ def round_box(widget, fill, edge, radius=8):
     widget's background: a nine-slice picture, made once for each set of colours. Labels inside it take fill as
     their background, so nothing square shows through."""
     root = widget._root()
-    px = root.px_for_theme
-    background = str(widget.cget("bg"))
+    px = getattr(root, "px_for_theme", None) or (lambda value: round(value))  # a dialog opened on its own
+    background = background_of(widget)
     key = "_".join(c.lstrip("#").lower() for c in (fill, edge, background)) + f"_{radius}"
     name = f"r{key}.Round.TFrame"
     pictures = root.__dict__.setdefault("box_pictures", {})
@@ -398,7 +398,28 @@ def round_box(widget, fill, edge, radius=8):
         element = name.replace(".", "_") + ".border"
         style.element_create(element, "image", pictures[name], border=border, sticky="nsew")
         style.layout(name, [(element, {"sticky": "nsew"})])
+        style.configure(name, background=fill)  # what ttk widgets inside it take as their own background
     return name
+
+
+def background_of(widget):
+    """The colour a widget is filled with, for a Tk widget or a ttk one alike."""
+    try:
+        return str(widget.cget("bg"))
+    except tk.TclError:
+        style = str(widget.cget("style")) or widget.winfo_class()
+        return str(ttk.Style(widget).lookup(style, "background")) or SURFACE
+
+
+def round_frame(master, fill, edge, padding=0, radius=8):
+    """A ttk.Frame of fill with a thin edge and round corners, standing in for a tk.Frame with a 1px highlight
+    border. Put Tk labels in it with bg=fill."""
+    return ttk.Frame(master, style=round_box(master, fill, edge, radius), padding=padding)
+
+
+def restyle_round(frame, fill, edge, radius=8):
+    """Recolour a round_frame, as when it is chosen."""
+    frame.configure(style=round_box(frame.master, fill, edge, radius))
 
 
 def _button_variant(root, style, base, background):
@@ -598,6 +619,16 @@ def apply(root, px):
     # A light outlined group on a card, its heading set into the line (the sheet's 其中 N 首已经在 iPod 上).
     style.configure("Card.TLabelframe", background=CARD, bordercolor=LINE, lightcolor=CARD, darkcolor=CARD,
                     relief="solid", borderwidth=1)
+    # Its line has round corners: a nine-slice picture in place of clam's square border.
+    art, border = _button_art(px, None, CARD, LINE, CARD, radius=px(10))
+    pictures = root.__dict__.setdefault("box_pictures", {})
+    if "Card.TLabelframe" in pictures:
+        pictures["Card.TLabelframe"].paste(art)
+    else:
+        pictures["Card.TLabelframe"] = ImageTk.PhotoImage(art, master=root)
+        style.element_create("CardRound.Labelframe.border", "image", pictures["Card.TLabelframe"], border=border,
+                             sticky="nsew")
+    style.layout("Card.TLabelframe", [("CardRound.Labelframe.border", {"sticky": "nsew"})])
     style.configure("Card.TLabelframe.Label", background=CARD, foreground=NAVY, font=(FONT, 10, "bold"))
     _flat_scales(root, style, px)
     return style
@@ -706,10 +737,12 @@ class Segmented(tk.Canvas):
             x += width
         return spans, x + px(3)
 
-    def _picture(self, width, height, fill, outline=None):
-        key = (width, height, fill, outline)
+    def _picture(self, width, height, fill, outline=None, behind=None):
+        """A rounded box of fill; behind is the colour around its corners (the track, for the pills on it)."""
+        behind = behind or self.background
+        key = (width, height, fill, outline, behind)
         if key not in self.pictures:
-            image = rounded(width, height, self.px(7), fill, self.background, outline)
+            image = rounded(width, height, self.px(7), fill, behind, outline)
             self.pictures[key] = ImageTk.PhotoImage(image, master=self)
         return self.pictures[key]
 
@@ -725,10 +758,12 @@ class Segmented(tk.Canvas):
             chosen = key == self.value
             if chosen:
                 self.create_image(left, px(3), anchor="nw",
-                                  image=self._picture(right - left, height - px(6), CARD, mix(track, NAVY, 0.12)))
+                                  image=self._picture(right - left, height - px(6), CARD, mix(track, NAVY, 0.12),
+                                                      behind=track))
             elif key == self.hovered:
                 self.create_image(left, px(3), anchor="nw",
-                                  image=self._picture(right - left, height - px(6), mix(track, NAVY, 0.06)))
+                                  image=self._picture(right - left, height - px(6), mix(track, NAVY, 0.06),
+                                                      behind=track))
             self.create_text((left + right) // 2, height // 2, text=label, fill=NAVY if chosen else MUTED,
                              font=(FONT, 10, "bold") if chosen else (FONT, 10))
 

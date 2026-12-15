@@ -231,8 +231,7 @@ class PodcastFeedDialog(tk.Toplevel):
             active = sub.feed_url == self.active_sub_url
             bg = theme.SURFACE if active else theme.SIDE
             border = theme.BLUE if active else theme.SIDE
-            card = tk.Frame(self.sub_frame, bg=bg, padx=px(8), pady=px(6),
-                            highlightthickness=1, highlightbackground=border)
+            card = theme.round_frame(self.sub_frame, bg, border, padding=(px(8), px(6)))
             card.grid(row=idx, sticky="ew", pady=px(0, 4))
             card.columnconfigure(1, weight=1)
             cv = tk.Canvas(card, width=px(36), height=px(36), bg=theme.BAR, bd=0,
@@ -472,8 +471,7 @@ class PodcastFeedDialog(tk.Toplevel):
         else:
             self.status_var.set(tr("找到 {n} 个播客节目，可直接点「订阅」收藏或「查看单集」。", n=len(shows)))
         for idx, show in enumerate(shows):
-            card = tk.Frame(self.items_frame, bg=theme.SURFACE, padx=px(10), pady=px(8),
-                            highlightthickness=1, highlightbackground=theme.LINE)
+            card = theme.round_frame(self.items_frame, theme.SURFACE, theme.LINE, padding=(px(10), px(8)))
             card.grid(row=idx, sticky="ew", pady=px(0, 6))
             card.columnconfigure(1, weight=1)
             cv = tk.Canvas(card, width=px(48), height=px(48), bg=theme.SIDE, bd=0,
@@ -597,8 +595,7 @@ class PodcastFeedDialog(tk.Toplevel):
         for idx, ep in enumerate(self.ordered[first:first + EPISODE_PAGE], start=first):
             unsupported_vid = ep.is_video and not self.allow_video
             synced = self._episode_synced(ep)
-            card = tk.Frame(self.items_frame, bg=theme.SURFACE, padx=px(10), pady=px(7),
-                            highlightthickness=1, highlightbackground=theme.LINE)
+            card = theme.round_frame(self.items_frame, theme.SURFACE, theme.LINE, padding=(px(10), px(7)))
             card.grid(row=idx, sticky="ew", pady=px(0, 5))
             card.columnconfigure(1, weight=1)
             default_check = auto_pick and not unsupported_vid and not synced

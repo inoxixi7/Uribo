@@ -158,8 +158,7 @@ class LocalLibraryPanel(tk.Frame):
 
         # Nothing added yet.
         self.empty = tk.Frame(self.body, bg=theme.SURFACE)
-        card = tk.Frame(self.empty, bg=theme.CARD, padx=px(34), pady=px(30), highlightthickness=1,
-                        highlightbackground=theme.LINE)
+        card = theme.round_frame(self.empty, theme.CARD, theme.LINE, padding=(px(34), px(30)), radius=12)
         card.place(relx=0.5, rely=0.42, anchor="center")
         tk.Label(card, text=tr("把电脑上的音乐整理成曲库"), bg=theme.CARD, fg=theme.NAVY,
                  font=(theme.FONT, 16, "bold")).pack(anchor="w")

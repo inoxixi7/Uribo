@@ -290,8 +290,7 @@ class CoverSearchDialog(tk.Toplevel):
         thumb_side = px(68)
         self.status_var.set(tr("找到 {n} 个候选结果，点击选择封面（双击直接应用）。", n=len(hits)))
         for idx, cand in enumerate(hits):
-            card = tk.Frame(self.cards_frame, bg=theme.SURFACE, padx=px(10), pady=px(8),
-                            highlightthickness=2, highlightbackground=theme.LINE)
+            card = theme.round_frame(self.cards_frame, theme.SURFACE, theme.LINE, padding=(px(10), px(8)))
             card.grid(row=idx, sticky="ew", pady=px(0, 8))
             card.columnconfigure(1, weight=1)
             canvas = tk.Canvas(card, width=thumb_side, height=thumb_side, bg=theme.SIDE, bd=0,
@@ -354,7 +353,7 @@ class CoverSearchDialog(tk.Toplevel):
             active = i == idx
             bg = theme.SIDE if active else theme.SURFACE
             border = theme.BLUE if active else theme.LINE
-            card.configure(bg=bg, highlightbackground=border)
+            theme.restyle_round(card, bg, border)
             for lbl in (title_lbl, info_lbl, badge_lbl):
                 lbl.configure(bg=bg)
         if not self.downloading:
@@ -547,8 +546,7 @@ class BatchCoverDialog(tk.Toplevel):
 
         thumb_side = px(52)
         for idx, target in enumerate(self.targets):
-            card = tk.Frame(self.rows_frame, bg=theme.SURFACE, padx=px(10), pady=px(7),
-                            highlightthickness=1, highlightbackground=theme.LINE)
+            card = theme.round_frame(self.rows_frame, theme.SURFACE, theme.LINE, padding=(px(10), px(7)))
             card.grid(row=idx, sticky="ew", pady=px(0, 6))
             card.columnconfigure(2, weight=1)
             var = tk.BooleanVar(self, value=False)

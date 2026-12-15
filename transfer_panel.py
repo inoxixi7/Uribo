@@ -38,7 +38,7 @@ def _series(line):
     return batch, text[:head].strip(), getattr(line, "total", None)
 
 
-class TransferPanel(tk.Frame):
+class TransferPanel(ttk.Frame):
     """Running: one line with what is being sent, the step and the speed, 取消 on the right, the bar under it and
     a hint that the page can still be used. Finished: 传完了 with the time taken and the counts as chips, a row per
     failed file (its reason, 在文件夹中显示, 重试), a closing sentence, and 弹出 iPod and 完成."""
@@ -46,8 +46,8 @@ class TransferPanel(tk.Frame):
     MAX_ROWS = 3  # failed files listed in the panel; the rest are behind 查看全部
 
     def __init__(self, parent, px, *, on_cancel, on_done, on_eject, on_failures, on_reveal=None, on_retry=None):
-        super().__init__(parent, bg=theme.CARD, highlightthickness=1, highlightbackground=theme.LINE,
-                         padx=px(16), pady=px(12))
+        super().__init__(parent, style=theme.round_box(parent, theme.CARD, theme.LINE, radius=10),
+                         padding=(px(16), px(12)))
         self.px = px
         self.on_cancel, self.on_done, self.on_eject, self.on_failures = on_cancel, on_done, on_eject, on_failures
         self.on_reveal, self.on_retry = on_reveal, on_retry

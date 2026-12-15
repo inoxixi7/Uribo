@@ -502,8 +502,7 @@ class App(RatingMixin):
         w.bind("<F2>", lambda _: self.change_device_name())
         w.bind(f"<{MOD}-comma>", lambda _: self.open_settings())
         theme.enable_file_drop((w, self.tree, self.empty), self.drop_files)
-        self.player_bar = tk.Frame(body, bg=theme.BAR, highlightthickness=1, highlightbackground=theme.LINE,
-                                   padx=px(10), pady=px(6))
+        self.player_bar = theme.round_frame(body, theme.BAR, theme.LINE, padding=(px(10), px(6)))
         self.player_bar.grid(row=3, sticky="ew", pady=px(8, 0))
         self.player_bar.columnconfigure(2, weight=1)
         self.player_toggle_btn = ttk.Button(self.player_bar, text=tr("⏸ 暂停"), width=7, command=self.toggle_playback)
