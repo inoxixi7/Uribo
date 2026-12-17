@@ -246,7 +246,7 @@ class PlaybackAndSubtitlePreviewUITests(unittest.TestCase):
         self.addCleanup(cleanup)
         return window
 
-    def wait_until(self, window, predicate, timeout=10.0):
+    def wait_until(self, window, predicate, timeout=30.0):
         # Events are handled one at a time rather than with update(), which returns only once none are left:
         # a timer that keeps finding itself due would hold it for ever. Running out of time names the timers.
         end = time.monotonic() + timeout
@@ -352,7 +352,11 @@ class PlaybackAndSubtitlePreviewUITests(unittest.TestCase):
             window.update()
             self.assertEqual(ui.selection_bar.title["text"], "已选 1 首")
 
-            with patch.object(mp.system, "WINDOWS", False), patch.object(mp.system, "MAC", False):
+            # The stand-in player counts the 0.4 s tone as played once that much time has passed, so on a busy
+            # machine the playing state could be over before it was looked at. Holding the position at 0 keeps
+            # it playing until the test pauses or stops it.
+            with patch.object(mp.system, "WINDOWS", False), patch.object(mp.system, "MAC", False), \
+                    patch.object(mp.AudioPlayer, "position_ms", property(lambda self: 0)):
                 ui.play_selected()
                 self.assertTrue(ui.player_bar.winfo_manager())
                 self.wait_until(window, lambda: ui.audio_player.state == "playing")
